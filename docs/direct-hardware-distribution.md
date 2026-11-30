@@ -1,0 +1,3 @@
+# ATOM direct hardware distribution
+
+Owner decision: ATOM Communicator and ATOM Desktop are sold at cost, exclusively via projectatom.ai and Glimmer. No third-party retail, reseller or carrier-exclusive distribution. No profit markup. Proposed cost accounting includes manufacturing, components, QA, packaging, fulfillment and warranty support; publish transparent cost breakdown. Free replacement batteries remain a separate commitment; determine sustainable funding. Use a shared ordering backend, inventory, order tracking and support across both official channels. Actual prices, cost allocation, taxes, shipping and funding require validation. Policy is planned; storefronts and production fulfillment are not yet operational.
