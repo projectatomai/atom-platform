@@ -22,13 +22,13 @@
   </header>
 
   <main>
-    <h1>Media</h1>
+    <h1 id="view-title">Media</h1>
     <section class="controls" aria-label="Find a title">
       <form role="search">
-        <label for="query">Search movies, TV and music</label>
+        <label id="search-label" for="query">Search movies, TV and music</label>
         <div class="search-field">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
-          <input type="search" id="query" name="q" autocomplete="off">
+          <input type="search" id="query" name="q" autocomplete="off" placeholder="Search by title">
         </div>
       </form>
       <div id="categories" role="group" aria-label="Filter by media type">
@@ -40,8 +40,8 @@
     </section>
 
     <p id="notice" role="status"></p>
+    <p id="result-count" role="status"></p>
     <section id="results" aria-label="Titles" aria-busy="true"></section>
-    <p id="result-count" class="visually-hidden" role="status"></p>
   </main>
 
   <template id="media-title">

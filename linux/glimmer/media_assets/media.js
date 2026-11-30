@@ -1,6 +1,8 @@
 const query = document.querySelector("#query");
 const results = document.querySelector("#results");
 const notice = document.querySelector("#notice");
+const viewTitle = document.querySelector("#view-title");
+const searchLabel = document.querySelector("#search-label");
 const count = document.querySelector("#result-count");
 const template = document.querySelector("#media-title");
 const viewButtons = [...document.querySelectorAll("[data-view]")];
@@ -24,8 +26,15 @@ function play(title, art, button) {
   player.src = "/play/" + encodeURIComponent(title.id);
   player.addEventListener("error", () => { notice.textContent = "Playback couldn’t start. Try Play again."; });
   art.replaceChildren(player);
-  button.textContent = "Restart";
-  player.play().catch(() => {});
+  const syncControl = () => {
+    button.textContent = player.ended ? "Replay" : player.paused ? "Resume" : "Pause";
+  };
+  for (const event of ["play", "pause", "ended"]) player.addEventListener(event, syncControl);
+  button.onclick = () => {
+    if (player.paused) player.play().catch(syncControl);
+    else player.pause();
+  };
+  player.play().catch(syncControl);
 }
 
 function card(title) {
@@ -128,6 +137,8 @@ query.addEventListener("input", () => {
 for (const button of viewButtons) {
   button.onclick = () => {
     view = button.dataset.view;
+    viewTitle.textContent = view === "library" ? "Library" : "Media";
+    searchLabel.textContent = view === "library" ? "Search your library" : "Search movies, TV and music";
     select(viewButtons, "view", view);
     notice.textContent = "";
     refresh();
