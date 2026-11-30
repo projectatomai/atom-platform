@@ -8,7 +8,7 @@ production service, a device image, or a binary release.
 | --- | --- | --- |
 | [ATOM Mobile](mobile/aosp/) | Cuttlefish product configuration, guarded installer, and first-boot checks | Build and boot on an owned Linux/KVM test machine, then get to the home screen offline without a vendor account. |
 | [Glimmer accounts and sync](platform/sync/) | Local SQLite sync prototype and account/CloudKit migration design | Use a self-hosted test identity provider and two test devices; recover an account without Apple, resolve a conflicted edit, and prove data can be restored. |
-| [Linux Glimmer](linux/glimmer/) | Read-only Linux desktop prototype for public Library guides | Run the window on Linux, verify keyboard and screen-reader behavior, cache online, relaunch offline, then package a directly downloadable build. |
+| [Linux Glimmer](linux/glimmer/) | Linux prototype for public Library guides and a loopback-only Media demo | Run the window on Linux, verify keyboard and screen-reader behavior, cache online, relaunch offline, then package a directly downloadable build. |
 
 ## Product direction
 

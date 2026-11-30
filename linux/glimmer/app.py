@@ -1,12 +1,14 @@
 """Glimmer Desktop prototype. Python/Tk; no sign-in or private data."""
 import queue
+import sys
 import threading
-import tkinter as tk
-from tkinter import ttk
-from tkinter.scrolledtext import ScrolledText
 from library import cache_path, matching, read_cached, read_remote, save_public
 
-def main():
+def main() -> None:
+    import tkinter as tk
+    from tkinter import ttk
+    from tkinter.scrolledtext import ScrolledText
+
     window = tk.Tk()
     window.title("Glimmer Library")
     window.minsize(600, 440)
@@ -111,4 +113,8 @@ def main():
     window.mainloop()
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["--media"]:
+        from media_server import main as serve_media
+        serve_media(sys.argv[2:])
+    else:
+        main()

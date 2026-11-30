@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Media · Glimmer</title>
+  <link rel="stylesheet" href="/assets/media.css">
+  <script src="/assets/media.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="Glimmer Media">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1c1.5 6.2 4.8 9.5 11 11-6.2 1.5-9.5 4.8-11 11C10.5 16.8 7.2 13.5 1 12 7.2 10.5 10.5 7.2 12 1Z"/></svg>
+        Glimmer
+      </a>
+      <nav aria-label="Media views">
+        <button type="button" data-view="discover" aria-pressed="true">Discover</button>
+        <button type="button" data-view="library" aria-pressed="false">Library</button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <h1>Media</h1>
+    <section class="controls" aria-label="Find a title">
+      <form role="search">
+        <label for="query">Search movies, TV and music</label>
+        <div class="search-field">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
+          <input type="search" id="query" name="q" autocomplete="off">
+        </div>
+      </form>
+      <div id="categories" role="group" aria-label="Filter by media type">
+        <button type="button" data-kind="all" aria-pressed="true">All</button>
+        <button type="button" data-kind="movie" aria-pressed="false">Movies</button>
+        <button type="button" data-kind="tv" aria-pressed="false">TV</button>
+        <button type="button" data-kind="music" aria-pressed="false">Music</button>
+      </div>
+    </section>
+
+    <p id="notice" role="status"></p>
+    <section id="results" aria-label="Titles" aria-busy="true"></section>
+    <p id="result-count" class="visually-hidden" role="status"></p>
+  </main>
+
+  <template id="media-title">
+    <article class="media-title">
+      <div class="art"></div>
+      <div class="details">
+        <p class="meta"></p>
+        <h2></h2>
+        <div class="actions"><button type="button"></button><span class="availability"></span></div>
+        <p class="description"></p>
+        <p class="credit"><a class="source" target="_blank" rel="noopener noreferrer"></a> · <a class="license" target="_blank" rel="noopener noreferrer"></a></p>
+      </div>
+    </article>
+  </template>
+</body>
+</html>

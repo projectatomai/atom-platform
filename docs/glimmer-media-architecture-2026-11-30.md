@@ -1,5 +1,32 @@
 # Glimmer Media architecture — 2026-11-30
-Status: proposed; not deployed. ATOM is hardware; Glimmer is software.
+Status: local first slice verified; no production deployment. ATOM is hardware; Glimmer is software.
+
+## Verified local slice · November 30, 2026
+
+The [Linux Glimmer prototype](https://github.com/projectatomai/atom-platform/tree/main/linux/glimmer)
+now has an opt-in Media mode with one search, Movies/TV/Music filters, a local
+library and in-page playback. It runs on an ephemeral loopback port without
+admin routes. Production ports and services were left as configured.
+
+In a real Chrome session, a search found the licensed **Big Buck Bunny**
+trailer. The first request imported its checksum-verified MP4 (HTTP 201).
+A stale second tab submitted the same request (HTTP 200, `reused: true`).
+Library playback advanced beyond 13 seconds after a seek. The first source
+failed video decoding; the bundled asset was transcoded from the licensed
+Ogg alternative and passed a full FFmpeg decode before browser playback.
+
+Radarr, Sonarr, Lidarr and Seerr were observed running. The manager APIs
+require authentication and no manager acquisition or library writes were
+performed. This first slice imports a pinned authorized file directly and
+only reuses assets in its isolated Glimmer library. TV and Music use the
+same interface and have fixture coverage. Their live catalogs and playback
+are still pending, as are authenticated manager adapters, account and rights
+isolation across devices, persistent resume, offline downloads, goggles
+playback, and native and production release.
+
+The [action-first delivery evals](https://github.com/projectatomai/atom-platform/tree/main/platform/evals)
+add six shared held-out cases for small, medium and large. The dataset audit
+passed with 54 held-out cases. Training and model scoring have not run.
 
 ## Experience
 Single discovery/search/request/library/player for movies, TV and music. No end-user downloader administration. Search metadata, add to library, play, download for offline use, resume across devices. Private personal media remains separate from shared catalog.
