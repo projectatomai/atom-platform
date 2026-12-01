@@ -4,10 +4,11 @@ Revision: 2026-11-30. Owner decision.
 
 ## First come, first served
 
-We read every resume that comes in, in the order it arrives, and interview in that order. When a role opens, the first applicant who meets the role's stated requirements and passes the interview gets the job. We don't rank candidates against each other or hold out for a "best" one. This matches Glimmer's belief in no competition.
+We take cover letters only. No resumes and no application forms. We read every cover letter that comes in, in the order it arrives, and interview in that order. When a role opens, the first applicant who meets the role's stated requirements and passes the interview gets the job. We don't rank candidates against each other or hold out for a "best" one. This matches Glimmer's belief in no competition.
 
 - Each role lists its requirements up front: for example a required trade license, a background check for work in people's homes, or the hours and location.
-- Every resume is timestamped when it arrives, and a person reads every one, in that order.
+- Every cover letter is timestamped when it arrives, and a person reads every one, in that order.
+- We don't ask for or read resumes. The cover letter is the whole application.
 - We interview applicants who meet the requirements, in the order they applied. The interview checks that the person can do the job and fits how we work. It isn't a contest against other candidates.
 - The first applicant who passes the interview is offered the role. If they decline or don't pass, we move to the next applicant in line.
 - The order, the requirements and the interview are the same for everyone.
