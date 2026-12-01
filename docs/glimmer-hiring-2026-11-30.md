@@ -11,16 +11,18 @@ We hire in the order people apply. When a role opens, the first applicant who me
 - If that person declines or doesn't meet a requirement on checking, we move to the next applicant in line.
 - The order and the requirements are the same for everyone.
 
-## Three strikes, you're out
+## Mistakes: we correct, we don't count strikes
 
-Everyone gets three major mistakes. After the third, they move on from the company.
+There are no strikes and no set number of mistakes before someone has to leave. When something goes wrong, we work with the person to correct the behavior.
 
-- A strike is a major mistake, not an ordinary slip. Examples: serious safety violations, missing a booked job with no notice, damaging a customer's property through carelessness, or breaking a written company rule.
-- Each strike is told to the person in writing when it happens, with what happened and the date, so nobody is surprised by strike three.
-- Small mistakes are coached and fixed, and they don't count as strikes.
-- Some things end employment immediately and aren't part of the three strikes: violence or threats, theft, fraud, and harassment.
+- Talk about it soon after it happens: what went wrong, why it matters, and what to do differently.
+- Agree on the fix together, with coaching, training or a change in how the work is set up, and check in until it sticks.
+- Keep a short written note of the issue and the plan, so both sides remember what was agreed.
+- Mistakes are how people learn. The goal is a better coworker, not a record against them.
+
+Open question for the owner: conduct that puts people at risk, such as violence, threats, theft, fraud or harassment, may still need immediate action to protect customers and coworkers.
 
 ## To validate
 
-- Legal review of first-come hiring and the strike policy in each state and country we hire in, including anti-discrimination, disability accommodation, and protected-leave rules (absences protected by law can't be strikes).
-- Who records strikes, how long a strike lasts on record, and how a person can dispute one.
+- Legal review of first-come hiring in each state and country we hire in, including anti-discrimination and disability accommodation.
+- Who keeps the correction notes and how a person can see and respond to them.

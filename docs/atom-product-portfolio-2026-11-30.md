@@ -35,7 +35,7 @@ A for-profit house company that prints low-cost homes. Houses are sold directly 
 A separate for-profit company for hiring vetted plumbers, electricians, HVAC technicians, servicemen and cleaners, controlled and operated by ATOM Services. Serves ATOM Homes owners first, then homes built from our house plans as they roll out nationwide. Delivers the ATOM Homes cleaning and maintenance add-ons. Strategy: undercut private-equity-owned home-service companies on price; no acquisitions. Paid in Bitcoin. See atom-services-2026-11-30.md.
 
 ## Hiring
-Glimmer hires first come, first served: the first applicant who meets a role's stated requirements gets it. Three strikes, you're out: three major mistakes, documented in writing, and the person moves on. See glimmer-hiring-2026-11-30.md.
+Glimmer hires first come, first served: the first applicant who meets a role's stated requirements gets it. No strikes: when someone makes a mistake, we work with them to correct the behavior. See glimmer-hiring-2026-11-30.md.
 
 ## Research projects
 Rocket Group: future authorized satellite connectivity and orbital debris capture; no Gen 1 satellite dependency. Water/soda delivery: reusable containers, collection and material recovery. Public archive: versioned snapshots, checksums, exclude private records and secrets; authorized torrent archive. Publish original plans under CC0 where rights permit; preserve third-party licenses.
