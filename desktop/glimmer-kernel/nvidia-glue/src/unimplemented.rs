@@ -7,75 +7,9 @@ use crate::bindings::*;
 use crate::status::*;
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_acpi_d3cold_dsm_for_upstream_port(_: *mut nv_state_t, _: *mut NvU8, _: NvU32, _: NvU32, _: *mut NvU32) -> NV_STATUS {
-    crate::log::unimplemented("nv_acpi_d3cold_dsm_for_upstream_port");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_acpi_ddc_method(_: *mut nv_state_t, _: *mut ::core::ffi::c_void, _: *mut NvU32, _: NvBool) -> NV_STATUS {
-    crate::log::unimplemented("nv_acpi_ddc_method");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_acpi_dod_method(_: *mut nv_state_t, _: *mut NvU32, _: *mut NvU32) -> NV_STATUS {
-    crate::log::unimplemented("nv_acpi_dod_method");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_acpi_dsm_method(_: *mut nv_state_t, _: *mut NvU8, _: NvU32, _: NvBool, _: NvU32, _: *mut ::core::ffi::c_void, _: NvU16, _: *mut NvU32, _: *mut ::core::ffi::c_void, _: *mut NvU16) -> NV_STATUS {
-    crate::log::unimplemented("nv_acpi_dsm_method");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_acpi_get_powersource(_: *mut NvU32) -> NV_STATUS {
-    crate::log::unimplemented("nv_acpi_get_powersource");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_acpi_methods_init(_: *mut NvU32) {
-    crate::log::unimplemented("nv_acpi_methods_init");
-    
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_acpi_methods_uninit() {
-    crate::log::unimplemented("nv_acpi_methods_uninit");
-    
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_acpi_mux_method(_: *mut nv_state_t, _: *mut NvU32, _: NvU32, _: *const ::core::ffi::c_char) -> NV_STATUS {
-    crate::log::unimplemented("nv_acpi_mux_method");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_acpi_rom_method(_: *mut nv_state_t, _: *mut NvU32, _: *mut NvU32) -> NV_STATUS {
-    crate::log::unimplemented("nv_acpi_rom_method");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_acquire_fabric_mgmt_cap(_: ::core::ffi::c_int, _: *mut ::core::ffi::c_int) -> NV_STATUS {
-    crate::log::unimplemented("nv_acquire_fabric_mgmt_cap");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_acquire_file_va(_: *mut nv_file_private_t, _: NvBool) -> *mut *mut nv_alloc_mapping_list_node_t {
     crate::log::unimplemented("nv_acquire_file_va");
     core::ptr::null_mut()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_acquire_mmap_lock(_: *mut nv_state_t) {
-    crate::log::unimplemented("nv_acquire_mmap_lock");
-    
 }
 
 #[unsafe(no_mangle)]
@@ -85,33 +19,9 @@ pub unsafe extern "C" fn nv_alias_pages(_: *mut nv_state_t, _: NvU32, _: NvU64, 
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_alloc_kernel_mapping(_: *mut nv_state_t, _: *mut ::core::ffi::c_void, _: NvU64, _: NvU32, _: NvU64, _: *mut *mut ::core::ffi::c_void) -> *mut ::core::ffi::c_void {
-    crate::log::unimplemented("nv_alloc_kernel_mapping");
-    core::ptr::null_mut()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_alloc_pages(_: *mut nv_state_t, _: NvU32, _: NvU64, _: NvBool, _: NvU32, _: NvBool, _: NvBool, _: NvS32, _: *mut NvU64, _: *mut *mut ::core::ffi::c_void) -> NV_STATUS {
-    crate::log::unimplemented("nv_alloc_pages");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_alloc_user_mapping(_: *mut nv_state_t, _: *mut ::core::ffi::c_void, _: NvU64, _: NvU32, _: NvU64, _: NvU32, _: *mut NvU64, _: *mut *mut ::core::ffi::c_void) -> NV_STATUS {
     crate::log::unimplemented("nv_alloc_user_mapping");
     NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_allow_runtime_suspend(_: *mut nv_state_t) {
-    crate::log::unimplemented("nv_allow_runtime_suspend");
-    
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_audio_dynamic_power(_: *mut nv_state_t) {
-    crate::log::unimplemented("nv_audio_dynamic_power");
-    
 }
 
 #[unsafe(no_mangle)]
@@ -127,26 +37,8 @@ pub unsafe extern "C" fn nv_control_soc_irqs(_: *mut nv_state_t, _: NvBool) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_dec_alloc_refcount(_: *mut nv_state_t, _: *mut ::core::ffi::c_void) {
-    crate::log::unimplemented("nv_dec_alloc_refcount");
-    
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_disable_clk(_: *mut nv_state_t, _: TEGRASOC_WHICH_CLK) {
     crate::log::unimplemented("nv_disable_clk");
-    
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_disallow_runtime_suspend(_: *mut nv_state_t) {
-    crate::log::unimplemented("nv_disallow_runtime_suspend");
-    
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_dma_cache_invalidate(_: *mut nv_dma_device_t, _: *mut ::core::ffi::c_void) {
-    crate::log::unimplemented("nv_dma_cache_invalidate");
     
 }
 
@@ -187,30 +79,6 @@ pub unsafe extern "C" fn nv_dma_init_sysmem_window_for_fabric_access(_: *mut nv_
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_dma_is_map_resource_usable(_: *mut nv_dma_device_t) -> NvBool {
-    crate::log::unimplemented("nv_dma_is_map_resource_usable");
-    0 as _
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_dma_map_alloc(_: *mut nv_dma_device_t, _: NvU64, _: *mut NvU64, _: NvBool, _: NvBool, _: *mut *mut ::core::ffi::c_void) -> NV_STATUS {
-    crate::log::unimplemented("nv_dma_map_alloc");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_dma_map_mmio(_: *mut nv_dma_device_t, _: NvU64, _: *mut NvU64) -> NV_STATUS {
-    crate::log::unimplemented("nv_dma_map_mmio");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_dma_map_peer(_: *mut nv_dma_device_t, _: *mut nv_dma_device_t, _: NvU8, _: NvU64, _: *mut NvU64) -> NV_STATUS {
-    crate::log::unimplemented("nv_dma_map_peer");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_dma_put_dev_pagemap(_: *mut ::core::ffi::c_void) {
     crate::log::unimplemented("nv_dma_put_dev_pagemap");
     
@@ -229,30 +97,6 @@ pub unsafe extern "C" fn nv_dma_release_sgt(_: *mut sg_table, _: *mut drm_gem_ob
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_dma_unmap_alloc(_: *mut nv_dma_device_t, _: NvU64, _: *mut NvU64, _: *mut *mut ::core::ffi::c_void) -> NV_STATUS {
-    crate::log::unimplemented("nv_dma_unmap_alloc");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_dma_unmap_mmio(_: *mut nv_dma_device_t, _: NvU64, _: NvU64) {
-    crate::log::unimplemented("nv_dma_unmap_mmio");
-    
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_dma_unmap_peer(_: *mut nv_dma_device_t, _: NvU64, _: NvU64) {
-    crate::log::unimplemented("nv_dma_unmap_peer");
-    
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_dynamic_power_available(_: *mut nv_state_t) -> NvBool {
-    crate::log::unimplemented("nv_dynamic_power_available");
-    0 as _
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_emit_tracepoint_gpu_op_event(_: *mut nv_state_t, _: *const nv_gpu_op_event_t) -> NV_STATUS {
     crate::log::unimplemented("nv_emit_tracepoint_gpu_op_event");
     NV_ERR_NOT_SUPPORTED
@@ -265,57 +109,9 @@ pub unsafe extern "C" fn nv_enable_clk(_: *mut nv_state_t, _: TEGRASOC_WHICH_CLK
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_flush_coherent_cpu_cache_range(_: *mut nv_state_t, _: NvU64, _: NvU64) {
-    crate::log::unimplemented("nv_flush_coherent_cpu_cache_range");
-    
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_free_kernel_mapping(_: *mut nv_state_t, _: *mut ::core::ffi::c_void, _: *mut ::core::ffi::c_void, _: *mut ::core::ffi::c_void) {
-    crate::log::unimplemented("nv_free_kernel_mapping");
-    
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_free_pages(_: *mut nv_state_t, _: NvU32, _: NvBool, _: NvU32, _: *mut ::core::ffi::c_void) -> NV_STATUS {
-    crate::log::unimplemented("nv_free_pages");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_free_user_mapping(_: *mut nv_state_t, _: *mut ::core::ffi::c_void, _: NvU64, _: *mut ::core::ffi::c_void) {
     crate::log::unimplemented("nv_free_user_mapping");
     
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_get_adapter_state(_: NvU32, _: NvU8, _: NvU8) -> *mut nv_state_t {
-    crate::log::unimplemented("nv_get_adapter_state");
-    core::ptr::null_mut()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_get_all_mappings_revoked_locked(_: *mut nv_state_t) -> NvBool {
-    crate::log::unimplemented("nv_get_all_mappings_revoked_locked");
-    0 as _
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_get_carveout_info(_: *mut NvU64, _: *mut NvU64) -> NV_STATUS {
-    crate::log::unimplemented("nv_get_carveout_info");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_get_ctl_state() -> *mut nv_state_t {
-    crate::log::unimplemented("nv_get_ctl_state");
-    core::ptr::null_mut()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_get_current_irq_priv_data(_: *mut nv_state_t, _: *mut NvU32) -> NV_STATUS {
-    crate::log::unimplemented("nv_get_current_irq_priv_data");
-    NV_ERR_NOT_SUPPORTED
 }
 
 #[unsafe(no_mangle)]
@@ -325,27 +121,9 @@ pub unsafe extern "C" fn nv_get_current_irq_type(_: *mut nv_state_t) -> nv_soc_i
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_get_dev_minor(_: *mut nv_state_t) -> NvU32 {
-    crate::log::unimplemented("nv_get_dev_minor");
-    0 as _
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_get_device_memory_config(_: *mut nv_state_t, _: *mut NvU64, _: *mut NvU64, _: *mut NvU64, _: *mut NvU64, _: *mut NvU32, _: *mut NvS32) -> NV_STATUS {
-    crate::log::unimplemented("nv_get_device_memory_config");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_get_disp_smmu_stream_ids(_: *mut nv_state_t, _: *mut NvU32, _: *mut NvU32) {
     crate::log::unimplemented("nv_get_disp_smmu_stream_ids");
     
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_get_egm_info(_: *mut nv_state_t, _: *mut NvU64, _: *mut NvU64, _: *mut NvS32) -> NV_STATUS {
-    crate::log::unimplemented("nv_get_egm_info");
-    NV_ERR_NOT_SUPPORTED
 }
 
 #[unsafe(no_mangle)]
@@ -361,12 +139,6 @@ pub unsafe extern "C" fn nv_get_file_private(_: NvS32, _: *mut *mut ::core::ffi:
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_get_firmware(_: *mut nv_state_t, _: nv_firmware_type_t, _: nv_firmware_chip_family_t, _: *mut *const ::core::ffi::c_void, _: *mut NvU32) -> *const ::core::ffi::c_void {
-    crate::log::unimplemented("nv_get_firmware");
-    core::ptr::null()
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_get_max_freq(_: *mut nv_state_t, _: TEGRASOC_WHICH_CLK, _: *mut NvU32) -> NV_STATUS {
     crate::log::unimplemented("nv_get_max_freq");
     NV_ERR_NOT_SUPPORTED
@@ -376,24 +148,6 @@ pub unsafe extern "C" fn nv_get_max_freq(_: *mut nv_state_t, _: TEGRASOC_WHICH_C
 pub unsafe extern "C" fn nv_get_num_dpaux_instances(_: *mut nv_state_t, _: *mut NvU32) -> NV_STATUS {
     crate::log::unimplemented("nv_get_num_dpaux_instances");
     NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_get_num_phys_pages(_: *mut ::core::ffi::c_void, _: *mut NvU32) -> NV_STATUS {
-    crate::log::unimplemented("nv_get_num_phys_pages");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_get_phys_pages(_: *mut ::core::ffi::c_void, _: *mut ::core::ffi::c_void, _: *mut NvU32) -> NV_STATUS {
-    crate::log::unimplemented("nv_get_phys_pages");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_get_screen_info(_: *mut nv_state_t, _: *mut NvU64, _: *mut NvU32, _: *mut NvU32, _: *mut NvU32, _: *mut NvU32, _: *mut NvU64) {
-    crate::log::unimplemented("nv_get_screen_info");
-    
 }
 
 #[unsafe(no_mangle)]
@@ -415,51 +169,15 @@ pub unsafe extern "C" fn nv_get_tegra_brightness_level(_: *mut nv_state_t, _: *m
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_get_updated_emu_seg(_: *mut NvU32, _: *mut NvU32) {
-    crate::log::unimplemented("nv_get_updated_emu_seg");
-    
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_grdma_pci_topology_supported(_: *mut nv_state_t, _: *mut nv_dma_device_t) -> NvBool {
-    crate::log::unimplemented("nv_grdma_pci_topology_supported");
-    0 as _
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_i2c_add_adapter(_: *mut nv_state_t, _: NvU32) -> *mut ::core::ffi::c_void {
-    crate::log::unimplemented("nv_i2c_add_adapter");
-    core::ptr::null_mut()
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_i2c_bus_status(_: *mut nv_state_t, _: NvU32, _: *mut NvS32, _: *mut NvS32) -> NV_STATUS {
     crate::log::unimplemented("nv_i2c_bus_status");
     NV_ERR_NOT_SUPPORTED
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_i2c_del_adapter(_: *mut nv_state_t, _: *mut ::core::ffi::c_void) {
-    crate::log::unimplemented("nv_i2c_del_adapter");
-    
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_i2c_transfer(_: *mut nv_state_t, _: NvU32, _: NvU8, _: *mut nv_i2c_msg_t, _: ::core::ffi::c_int) -> NV_STATUS {
     crate::log::unimplemented("nv_i2c_transfer");
     NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_i2c_unregister_clients(_: *mut nv_state_t) {
-    crate::log::unimplemented("nv_i2c_unregister_clients");
-    
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_idle_holdoff(_: *mut nv_state_t) {
-    crate::log::unimplemented("nv_idle_holdoff");
-    
 }
 
 #[unsafe(no_mangle)]
@@ -487,45 +205,9 @@ pub unsafe extern "C" fn nv_imp_icc_set_bw(_: *mut nv_state_t, _: NvU32, _: NvU3
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_inc_alloc_refcount(_: *mut ::core::ffi::c_void) {
-    crate::log::unimplemented("nv_inc_alloc_refcount");
-    
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_indicate_idle(_: *mut nv_state_t) -> NV_STATUS {
-    crate::log::unimplemented("nv_indicate_idle");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_indicate_not_idle(_: *mut nv_state_t) -> NV_STATUS {
-    crate::log::unimplemented("nv_indicate_not_idle");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_is_gpu_accessible(_: *mut nv_state_t) -> NvBool {
-    crate::log::unimplemented("nv_is_gpu_accessible");
-    0 as _
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_match_gpu_os_info(_: *mut nv_state_t, _: *mut ::core::ffi::c_void) -> NvBool {
-    crate::log::unimplemented("nv_match_gpu_os_info");
-    0 as _
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_pci_cxl_set_caching(_: *mut nv_state_t, _: NvBool) {
     crate::log::unimplemented("nv_pci_cxl_set_caching");
     
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_pci_read_gpu_pdi_from_dvsec(_: *mut nv_state_t, _: *mut NvU64) -> NV_STATUS {
-    crate::log::unimplemented("nv_pci_read_gpu_pdi_from_dvsec");
-    NV_ERR_NOT_SUPPORTED
 }
 
 #[unsafe(no_mangle)]
@@ -553,20 +235,8 @@ pub unsafe extern "C" fn nv_put_file_private(_: *mut ::core::ffi::c_void) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_put_firmware(_: *const ::core::ffi::c_void) {
-    crate::log::unimplemented("nv_put_firmware");
-    
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_register_peer_io_mem(_: *mut nv_state_t, _: *mut NvU64, _: NvU64, _: *mut *mut ::core::ffi::c_void) -> NV_STATUS {
     crate::log::unimplemented("nv_register_peer_io_mem");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_register_phys_pages(_: *mut nv_state_t, _: *mut NvU64, _: NvU64, _: NvU32, _: *mut *mut ::core::ffi::c_void) -> NV_STATUS {
-    crate::log::unimplemented("nv_register_phys_pages");
     NV_ERR_NOT_SUPPORTED
 }
 
@@ -589,33 +259,9 @@ pub unsafe extern "C" fn nv_release_file_va(_: *mut nv_file_private_t, _: NvBool
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_release_mmap_lock(_: *mut nv_state_t) {
-    crate::log::unimplemented("nv_release_mmap_lock");
-    
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_requires_dma_remap(_: *mut nv_state_t) -> NvBool {
-    crate::log::unimplemented("nv_requires_dma_remap");
-    0 as _
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_revoke_gpu_mappings(_: *mut nv_state_t) -> NV_STATUS {
-    crate::log::unimplemented("nv_revoke_gpu_mappings");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_schedule_uvm_drain_p2p(_: *mut NvU8) -> NV_STATUS {
     crate::log::unimplemented("nv_schedule_uvm_drain_p2p");
     NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_schedule_uvm_isr(_: *mut nv_state_t) {
-    crate::log::unimplemented("nv_schedule_uvm_isr");
-    
 }
 
 #[unsafe(no_mangle)]
@@ -625,21 +271,9 @@ pub unsafe extern "C" fn nv_schedule_uvm_resume_p2p(_: *mut NvU8) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_set_dma_address_size(_: *mut nv_state_t, _: NvU32) {
-    crate::log::unimplemented("nv_set_dma_address_size");
-    
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_set_freq(_: *mut nv_state_t, _: TEGRASOC_WHICH_CLK, _: NvU32) -> NV_STATUS {
     crate::log::unimplemented("nv_set_freq");
     NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_set_safe_to_mmap_locked(_: *mut nv_state_t, _: NvBool) {
-    crate::log::unimplemented("nv_set_safe_to_mmap_locked");
-    
 }
 
 #[unsafe(no_mangle)]
@@ -675,12 +309,6 @@ pub unsafe extern "C" fn nv_tegra_get_rm_interface_type(_: NvU32) -> NvU32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_unregister_peer_io_mem(_: *mut nv_state_t, _: *mut ::core::ffi::c_void) {
     crate::log::unimplemented("nv_unregister_peer_io_mem");
-    
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_unregister_phys_pages(_: *mut nv_state_t, _: *mut ::core::ffi::c_void) {
-    crate::log::unimplemented("nv_unregister_phys_pages");
     
 }
 

@@ -42,3 +42,37 @@ pub fn init() -> Result<(), InitError> {
     crate::nvlog!("resource manager started ({})", crate::VERSION);
     Ok(())
 }
+
+pub use crate::nv::gpu::{gpus, Gpu, ProbeError};
+use crate::host::PciAddr;
+
+/// Probe one PCI function the kernel found (call for every display
+/// controller with vendor 0x10de). Returns the GPU's minor number.
+pub fn probe(addr: PciAddr) -> Result<u32, ProbeError> {
+    crate::nv::gpu::probe(addr).map(|g| g.minor)
+}
+
+/// Start a probed GPU: interrupts, GSP firmware boot, chip init
+/// (rm_init_adapter). Slow (seconds); call from a thread that may sleep.
+pub fn start(minor: u32) -> Result<(), ProbeError> {
+    let g = crate::nv::gpu::gpus_mut().get_mut(minor as usize).ok_or(ProbeError::NotNvidia)?;
+    let g: &'static mut Gpu = unsafe { &mut *(*g as *mut Gpu) };
+    crate::nv::gpu::start(g)
+}
+
+/// Probe and start every NVIDIA GPU in `devices` (PCI functions). Returns
+/// how many started.
+pub fn start_all(devices: impl IntoIterator<Item = PciAddr>) -> usize {
+    let mut started = 0;
+    for a in devices {
+        match probe(a) {
+            Ok(minor) => match start(minor) {
+                Ok(()) => started += 1,
+                Err(e) => crate::nvlog!("GPU {minor}: start failed: {e:?}"),
+            },
+            Err(ProbeError::NotNvidia) => {}
+            Err(e) => crate::nvlog!("{:02x}:{:02x}.{}: probe failed: {e:?}", a.bus, a.device, a.function),
+        }
+    }
+    started
+}
