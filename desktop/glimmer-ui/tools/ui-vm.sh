@@ -16,7 +16,7 @@ rm -f "$out/serial.log" "$out/mon.sock" "$out"/*.png
 accel=tcg; [ -w /dev/kvm ] && accel=kvm
 # No USB keyboard here: QEMU sends monitor key presses to the newest keyboard,
 # and this test exercises the PS/2 path.
-qemu-system-x86_64 -machine q35,accel=$accel -cpu max -m 2G -smp 2 -rtc base=localtime \
+qemu-system-x86_64 -machine q35,accel=$accel -cpu max -m 2G -smp 2 -rtc base=utc \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file="$out/vars.fd" \
   -drive format=raw,file=fat:rw:"$out/esp" \

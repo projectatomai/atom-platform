@@ -48,9 +48,9 @@ impl App for Welcome {
         icons::draw(cv, "sparkle", 24, w / 2 - 12, h / 2 - 342, 0x000000);
         font::SANS_20_SEMI.draw_centered(cv, 0, w, h / 2 - 266, "Glimmer", ink);
         // Clock and date.
-        let t = st.clock.time();
+        let t = st.now().time();
         font::DISPLAY_96.draw_centered(cv, 0, w, h / 2 - 130, &t, ink);
-        font::SANS_20.draw_centered(cv, 0, w, h / 2 - 84, &st.clock.date(), dim);
+        font::SANS_20.draw_centered(cv, 0, w, h / 2 - 84, &st.now().date(), dim);
 
         // The way in.
         let dark = crate::theme::DARK;
@@ -89,7 +89,7 @@ impl App for Welcome {
             WinEvent::Tick { ms } => {
                 // The Glimmer app underneath keeps the clock; redraw when the minute turns.
                 let _ = ms;
-                let m = self.st.borrow().clock.minute as u32;
+                let m = self.st.borrow().now().minute as u32;
                 let changed = m != self.ms;
                 self.ms = m;
                 return changed;

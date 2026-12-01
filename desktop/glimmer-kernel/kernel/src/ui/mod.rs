@@ -53,7 +53,8 @@ pub fn draw(fb: &mut Fb, f: &Facts) {
         kernel: alloc::format!("Glimmer kernel {}, no Linux underneath", env!("CARGO_PKG_VERSION")),
     };
     let clock = rtc::read();
-    crate::log!("ui: clock {:02}:{:02} {}/{}", clock.hour, clock.minute, clock.month, clock.day);
+    let local = glimmer_ui::Zone::NewYork.local(clock);
+    crate::log!("ui: clock {} {} {} (America/New_York)", local.date(), local.time(), local.ampm());
     let mut desk = glimmer_ui::boot(fb.w as i32, fb.h as i32, machine, clock);
     let t0 = crate::kapi::time::now_ns();
     desk.render();

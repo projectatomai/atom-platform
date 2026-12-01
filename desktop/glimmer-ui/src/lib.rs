@@ -25,3 +25,4 @@ pub mod ui;
 pub mod wm;
 
 pub use app::{boot, Clock, Machine};
+pub use app::state::{Local, Zone};

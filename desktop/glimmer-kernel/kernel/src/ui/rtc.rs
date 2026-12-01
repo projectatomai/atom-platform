@@ -1,4 +1,5 @@
-//! CMOS real-time clock (read once at start; the interface keeps time after).
+//! CMOS real-time clock, read as UTC (as proc::init_clock does) once at
+//! start; the interface keeps time after and shows it in the chosen zone.
 
 use crate::arch::{inb, outb};
 use glimmer_ui::Clock;
@@ -49,12 +50,6 @@ pub fn read() -> Clock {
         _ => 20,
     };
     let year = century * 100 + conv(a[5]) as i32;
-    Clock { hour, minute: min, second: sec, weekday: weekday(year, month as i32, day as i32), month, day }
+    Clock::from_utc(year, month, day, hour, min, sec)
 }
 
-/// Day of week, 0 = Sunday (Sakamoto's method).
-fn weekday(y: i32, m: i32, d: i32) -> u8 {
-    const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-    let y = if m < 3 { y - 1 } else { y };
-    ((y + y / 4 - y / 100 + y / 400 + T[((m - 1).clamp(0, 11)) as usize] + d) % 7) as u8
-}

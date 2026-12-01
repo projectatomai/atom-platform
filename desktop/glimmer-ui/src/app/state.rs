@@ -4,9 +4,134 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-/// Wall-clock time as the kernel read it from the real-time clock.
+/// Wall-clock time: seconds since 1970-01-01 UTC (from the kernel's RTC).
 #[derive(Clone, Copy, Debug)]
 pub struct Clock {
+    pub unix: i64,
+}
+
+impl Clock {
+    pub fn from_utc(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> Clock {
+        let days = days_from_civil(year as i64, month as i64, day as i64);
+        Clock { unix: days * 86400 + hour as i64 * 3600 + minute as i64 * 60 + second as i64 }
+    }
+    /// Advance by whole seconds out of `ms`; true when the minute turned.
+    pub fn advance_ms(&mut self, ms: &mut u32) -> bool {
+        let before = self.unix.div_euclid(60);
+        self.unix += (*ms / 1000) as i64;
+        *ms %= 1000;
+        self.unix.div_euclid(60) != before
+    }
+}
+
+/// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(z: i64) -> (i64, u8, u8) {
+    let z = z + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u8;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
+    (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, d)
+}
+
+/// Time zones offered in Settings. US zones follow US daylight saving rules
+/// (second Sunday of March to first Sunday of November, 2:00 local).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Zone {
+    NewYork,
+    Chicago,
+    Denver,
+    Phoenix,
+    LosAngeles,
+    Utc,
+}
+
+pub const ZONES: [Zone; 6] = [Zone::NewYork, Zone::Chicago, Zone::Denver, Zone::Phoenix, Zone::LosAngeles, Zone::Utc];
+
+impl Zone {
+    pub fn label(self) -> &'static str {
+        match self {
+            Zone::NewYork => "Eastern",
+            Zone::Chicago => "Central",
+            Zone::Denver => "Mountain",
+            Zone::Phoenix => "Arizona",
+            Zone::LosAngeles => "Pacific",
+            Zone::Utc => "UTC",
+        }
+    }
+    pub fn id(self) -> &'static str {
+        match self {
+            Zone::NewYork => "America/New_York",
+            Zone::Chicago => "America/Chicago",
+            Zone::Denver => "America/Denver",
+            Zone::Phoenix => "America/Phoenix",
+            Zone::LosAngeles => "America/Los_Angeles",
+            Zone::Utc => "UTC",
+        }
+    }
+    /// Standard offset from UTC in hours, and whether daylight saving applies.
+    fn rule(self) -> (i64, bool) {
+        match self {
+            Zone::NewYork => (-5, true),
+            Zone::Chicago => (-6, true),
+            Zone::Denver => (-7, true),
+            Zone::Phoenix => (-7, false),
+            Zone::LosAngeles => (-8, true),
+            Zone::Utc => (0, false),
+        }
+    }
+    pub fn is_dst(self, unix: i64) -> bool {
+        let (std, dst) = self.rule();
+        if !dst {
+            return false;
+        }
+        let (year, _, _) = civil_from_days((unix + std * 3600).div_euclid(86400));
+        // Sunday on or after a date: weekday of day n is (n + 4) mod 7, 0 = Sunday.
+        let sunday_on_or_after = |m: i64, d: i64| {
+            let n = days_from_civil(year, m, d);
+            n + (7 - (n + 4).rem_euclid(7)) % 7
+        };
+        let start = sunday_on_or_after(3, 8) * 86400 + 2 * 3600 - std * 3600; // 2:00 standard
+        let end = sunday_on_or_after(11, 1) * 86400 + 2 * 3600 - (std + 1) * 3600; // 2:00 daylight
+        unix >= start && unix < end
+    }
+    pub fn offset_secs(self, unix: i64) -> i64 {
+        let (std, _) = self.rule();
+        (std + if self.is_dst(unix) { 1 } else { 0 }) * 3600
+    }
+    pub fn local(self, c: Clock) -> Local {
+        let t = c.unix + self.offset_secs(c.unix);
+        let days = t.div_euclid(86400);
+        let secs = t.rem_euclid(86400);
+        let (year, month, day) = civil_from_days(days);
+        Local {
+            year: year as i32,
+            month,
+            day,
+            hour: (secs / 3600) as u8,
+            minute: (secs / 60 % 60) as u8,
+            second: (secs % 60) as u8,
+            weekday: (days + 4).rem_euclid(7) as u8,
+        }
+    }
+}
+
+/// Local wall-clock time in the chosen zone.
+#[derive(Clone, Copy, Debug)]
+pub struct Local {
+    pub year: i32,
     pub hour: u8,
     pub minute: u8,
     pub second: u8,
@@ -17,24 +142,7 @@ pub struct Clock {
     pub day: u8,
 }
 
-impl Clock {
-    pub fn advance_ms(&mut self, ms: &mut u32) -> bool {
-        let mut changed = false;
-        while *ms >= 1000 {
-            *ms -= 1000;
-            self.second += 1;
-            if self.second == 60 {
-                self.second = 0;
-                self.minute += 1;
-                changed = true;
-                if self.minute == 60 {
-                    self.minute = 0;
-                    self.hour = (self.hour + 1) % 24;
-                }
-            }
-        }
-        changed
-    }
+impl Local {
     pub fn time(&self) -> String {
         let h = match self.hour % 12 { 0 => 12, h => h };
         alloc::format!("{}:{:02}", h, self.minute)
@@ -105,7 +213,9 @@ pub struct Message {
 }
 
 pub struct State {
+    /// UTC; shown in `zone`.
     pub clock: Clock,
+    pub zone: Zone,
     pub machine: Machine,
     /// Display name once signed in with a Glimmer ID passkey.
     pub glimmer_id: Option<String>,
@@ -130,6 +240,7 @@ impl State {
     pub fn new(clock: Clock, machine: Machine) -> State {
         State {
             clock,
+            zone: Zone::NewYork,
             machine,
             glimmer_id: None,
             unlocked: false,
@@ -179,7 +290,34 @@ impl State {
         }
     }
 
+    /// Local time in the chosen zone.
+    pub fn now(&self) -> Local {
+        self.zone.local(self.clock)
+    }
+
     pub fn completed(&self) -> usize {
         self.tasks.iter().filter(|t| t.done).count()
+    }
+}
+
+#[cfg(all(test, feature = "std"))]
+mod tests {
+    use super::*;
+    #[test]
+    fn eastern_time_and_dst() {
+        // 2026-12-01 22:21 UTC is 5:21 PM EST.
+        let l = Zone::NewYork.local(Clock::from_utc(2026, 12, 1, 22, 21, 0));
+        assert_eq!((l.hour, l.minute, l.weekday, l.day), (17, 21, 2, 1));
+        // 2026-07-04 16:00 UTC is noon EDT.
+        assert_eq!(Zone::NewYork.local(Clock::from_utc(2026, 7, 4, 16, 0, 0)).hour, 12);
+        // DST 2026 starts Sunday March 8, 7:00 UTC; ends Sunday November 1, 6:00 UTC.
+        assert!(!Zone::NewYork.is_dst(Clock::from_utc(2026, 3, 8, 6, 59, 59).unix));
+        assert!(Zone::NewYork.is_dst(Clock::from_utc(2026, 3, 8, 7, 0, 0).unix));
+        assert!(Zone::NewYork.is_dst(Clock::from_utc(2026, 11, 1, 5, 59, 59).unix));
+        assert!(!Zone::NewYork.is_dst(Clock::from_utc(2026, 11, 1, 6, 0, 0).unix));
+        assert!(!Zone::Phoenix.is_dst(Clock::from_utc(2026, 7, 4, 16, 0, 0).unix));
+        // Year boundary in local time.
+        let l = Zone::LosAngeles.local(Clock::from_utc(2027, 1, 1, 3, 0, 0));
+        assert_eq!((l.year, l.month, l.day, l.hour), (2026, 12, 31, 19));
     }
 }

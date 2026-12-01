@@ -115,6 +115,7 @@ pub enum Act {
     CoachSend,
     PlanAdd,
     SetLook(Look),
+    SetZone(state::Zone),
     GlimmerId,
     SignOut,
     AboutMachine,
@@ -249,7 +250,7 @@ impl Shell {
         ui.text_field(Rect::new(x + 8, 18, sw, 46), &self.search, "Search Glimmer", Some("search"), f, caret, Act::Focus(Field::Search));
         // Clock at the right of the toolbar.
         let st = self.st.borrow();
-        let t = alloc::format!("{} {}", st.clock.time(), st.clock.ampm());
+        let t = alloc::format!("{} {}", st.now().time(), st.now().ampm());
         let fw = font::SANS_17_SEMI.width(&t);
         font::SANS_17_SEMI.draw(ui.cv, c.right() - 28 - fw, 48, &t, th.ink2);
         ui.cv.hline(c.x, TOOLBAR_H - 1, c.w, if self.scroll[self.page.index()] > 0 { th.line } else { th.bg });
@@ -296,6 +297,10 @@ impl Shell {
             Act::SetLook(l) => {
                 self.look = l;
                 cx.requests.push(Request::Theme(if l == Look::Light { theme::LIGHT } else { theme::DARK }));
+            }
+            Act::SetZone(z) => {
+                self.st.borrow_mut().zone = z;
+                cx.requests.push(Request::RedrawAll);
             }
             Act::GlimmerId => cx.open(WindowSpec::sheet("Glimmer ID", 720, 560), Box::new(sheets::GlimmerId::new(self.st.clone()))),
             Act::SignOut => self.st.borrow_mut().glimmer_id = None,

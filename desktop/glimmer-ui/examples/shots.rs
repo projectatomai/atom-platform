@@ -39,7 +39,7 @@ fn main() {
         device_key: "3F9A 21C7 8B04 D55E".into(),
         kernel: "Glimmer kernel 0.1, no Linux underneath".into(),
     };
-    let clock = Clock { hour: 17, minute: 4, second: 0, weekday: 2, month: 12, day: 1 };
+    let clock = Clock::from_utc(2026, 12, 1, 22, 21, 0);
     let mut d = boot(w, h, machine, clock);
     let mods = Mods::default();
     let mut n = 0;

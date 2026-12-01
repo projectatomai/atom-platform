@@ -125,7 +125,7 @@ fn today(ui: &mut Ui<Act>, sh: &Shell, view: Rect, top: i32) -> i32 {
     let st = sh.st.borrow();
     let (x, w) = column(view, 1120);
     let mut y = top;
-    font::SANS_17_SEMI.draw(ui.cv, x, y + 20, &st.clock.date(), th.ink2);
+    font::SANS_17_SEMI.draw(ui.cv, x, y + 20, &st.now().date(), th.ink2);
     y += 44;
     // Reader rank.
     ui.cv.circle(x + 32, y + 32, 32, th.t_green);
@@ -140,8 +140,8 @@ fn today(ui: &mut Ui<Act>, sh: &Shell, view: Rect, top: i32) -> i32 {
     font::SANS_17.draw(ui.cv, x + w - cw, y + 32, &coins, th.ink);
     y += 86;
     let greet = match &st.glimmer_id {
-        Some(n) => format!("{}, {}", st.clock.greeting(), n),
-        None => String::from(st.clock.greeting()),
+        Some(n) => format!("{}, {}", st.now().greeting(), n),
+        None => String::from(st.now().greeting()),
     };
     font::SERIF_48.draw(ui.cv, x, y + 44, &greet, th.ink);
     y += 72;
@@ -388,7 +388,7 @@ fn insights(ui: &mut Ui<Act>, sh: &Shell, view: Rect, top: i32) -> i32 {
         if v > 0 {
             ui.cv.rrect(Rect::new(bx, base - bh, cw / 2, bh), 10, if last { th.t_green } else { mix(th.t_green, th.card, 90) });
         }
-        let d = DAYS[(st.clock.weekday as usize + 7 - (n as usize - 1 - i)) % 7];
+        let d = DAYS[(st.now().weekday as usize + 7 - (n as usize - 1 - i)) % 7];
         font::SANS_15_SEMI.draw_centered(ui.cv, bx, cw / 2, base + 34, if last { "Today" } else { d }, if last { th.ink } else { th.ink2 });
     }
     y += 404;
@@ -443,6 +443,23 @@ fn settings(ui: &mut Ui<Act>, sh: &Shell, view: Rect, top: i32) -> i32 {
     let gl = ui.pill(x + w - 330, y + 27, Some("moon"), "Glimmer", if th.look == Look::Glimmer { Style::Selected } else { Style::Soft }, Act::SetLook(Look::Glimmer));
     ui.pill(gl.right() + 10, y + 27, Some("sun"), "Light", if th.look == Look::Light { Style::Selected } else { Style::Soft }, Act::SetLook(Look::Light));
     y += 130;
+
+    // Time zone.
+    ui.eyebrow(x, y + 16, "Date and time");
+    y += 32;
+    let r = Rect::new(x, y, w, 150);
+    ui.card(r, false);
+    let now = st.now();
+    font::SANS_20.draw(ui.cv, x + 26, y + 46, "Time zone", th.ink);
+    let cur = format!("{} · {} {}", st.zone.id(), now.time(), now.ampm());
+    let cw = font::SANS_17.width(&cur);
+    font::SANS_17.draw(ui.cv, x + w - 26 - cw, y + 46, &cur, th.ink2);
+    let mut zx = x + 26;
+    for z in super::state::ZONES {
+        let style = if st.zone == z { Style::Selected } else { Style::Soft };
+        zx = ui.pill(zx, y + 78, None, z.label(), style, Act::SetZone(z)).right() + 10;
+    }
+    y += 180;
 
     // Identity: no passwords anywhere.
     ui.eyebrow(x, y + 16, "Sign-in");
