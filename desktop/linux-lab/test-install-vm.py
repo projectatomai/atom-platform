@@ -199,6 +199,7 @@ m.ppm_to_png(r/'installed.ppm', r/'installed.png'); (r/'installed.ppm').unlink()
 
     note("phase 6: installer with a serial that matches no disk")
     installer_disk(run / "installer.img", "NOT-A-REAL-SERIAL")
+    shutil.copy(VARS, run / "vars.fd")  # fresh firmware settings, so it boots the installer, not the installed disk
     target_before = sha(run / "target.img")
     proc, log = qemu("6-refuse", installer=run / "installer.img", seconds=1500, until=lambda t: "INSTALL_REFUSED" in t or "INSTALL_DONE" in t)
     time.sleep(5); stop(proc)
