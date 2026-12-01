@@ -1,0 +1,26 @@
+[package]
+name = "gpu-compute"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Glimmer's native NVIDIA compute layer: CUDA-style kernel launches on the RM API (no libcuda, no nvidia-uvm)."
+publish = false
+
+[lib]
+name = "gpu_compute"
+
+[features]
+default = []
+# Host-only conveniences (std::error::Error). Integration tests use std on their own.
+std = []
+# Linux userspace backend over /dev/nvidiactl + /dev/nvidiaN (for proving on Gojira's Linux).
+linux = ["std", "dep:libc"]
+
+[dependencies]
+libc = { version = "0.2", optional = true }
+
+[profile.dev]
+panic = "unwind"
+
+# Not part of the glimmer-kernel crate: this is its own package.
+[workspace]

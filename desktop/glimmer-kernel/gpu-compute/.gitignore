@@ -1,0 +1,4 @@
+/target/
+/kernels/.ptxas/
+/tools/abi-probe/inc*/
+/tools/abi-probe/probe

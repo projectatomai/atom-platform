@@ -1,0 +1,6 @@
+# The parent glimmer-kernel/.cargo/config.toml targets x86_64-unknown-uefi.
+# gpu-compute is a host-testable library (and the Linux proof runs on x86-64
+# Linux), so default to the host here. The kernel builds it for its own target
+# as a dependency, which this file does not affect.
+[build]
+target = "x86_64-unknown-linux-gnu"
