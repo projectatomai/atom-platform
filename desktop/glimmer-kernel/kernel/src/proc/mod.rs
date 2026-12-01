@@ -272,6 +272,44 @@ fn finish(p: &Process, code: i32) {
 static EXITS: SpinLock<Vec<(u32, i32)>> = SpinLock::new(Vec::new());
 static EXITED: WaitQueue = WaitQueue::new();
 
+/// /dev/nvidia-uvm: one UVM instance for the whole system (it owns the
+/// per-GPU channels). Every process gets a `SharedUvm` handle; calls go
+/// through one sleeping lock, since processes run on different CPUs.
+#[cfg(nvidia_core)]
+mod uvm {
+    use crate::kapi::sync::Mutex;
+    use alloc::vec::Vec;
+    use linux_abi::nvdev::{PhysRange, Uvm};
+    use linux_abi::vfs::UserMem;
+
+    struct Inner(Option<linux_abi::uvm::UvmLite<linux_abi::uvm_rm::RmGpuOps>>);
+    unsafe impl Send for Inner {}
+    static UVM: Mutex<Inner> = Mutex::new(Inner(None));
+
+    fn with<R>(f: impl FnOnce(&mut dyn Uvm) -> R) -> R {
+        let mut g = UVM.lock();
+        let u = g.0.get_or_insert_with(linux_abi::uvm_rm::new_uvm);
+        f(u)
+    }
+
+    pub struct SharedUvm;
+
+    impl Uvm for SharedUvm {
+        fn open(&mut self) -> Result<u64, i32> {
+            with(|u| u.open())
+        }
+        fn close(&mut self, file: u64) {
+            with(|u| u.close(file))
+        }
+        fn ioctl(&mut self, file: u64, cmd: u32, arg: u64, mem: &mut dyn UserMem) -> Result<i64, i32> {
+            with(|u| u.ioctl(file, cmd, arg, mem))
+        }
+        fn mmap_info(&mut self, file: u64, offset: u64, len: u64) -> Result<Vec<PhysRange>, i32> {
+            with(|u| u.mmap_info(file, offset, len))
+        }
+    }
+}
+
 /// Read memory of the process the calling thread belongs to (drivers
 /// following user pointers). False if unmapped or not a user thread.
 pub fn read_current(addr: u64, buf: &mut [u8]) -> bool {
@@ -451,6 +489,7 @@ pub fn spawn(path: &str, argv: &[&str], sys: SystemInfo) -> Result<u32, &'static
     #[cfg(nvidia_core)]
     {
         l.rm = Some(alloc::rc::Rc::new(core::cell::RefCell::new(linux_abi::nvglue::GlueRm::new())));
+        l.uvm = Some(alloc::rc::Rc::new(core::cell::RefCell::new(uvm::SharedUvm)));
     }
     for _ in 0..3 {
         l.fds.insert(Box::new(Console { pid, line: Vec::new() }), false).map_err(|_| "fd table")?;
