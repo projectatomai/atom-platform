@@ -2,7 +2,8 @@
 # Boot the Glimmer kernel in QEMU and drive the interface with real PS/2
 # keyboard and mouse input through the QEMU monitor, saving a screenshot
 # after each step.
-#   tools/ui-vm.sh OUT_DIR
+#   tools/ui-vm.sh OUT_DIR [usb]
+# With "usb", a USB keyboard and mouse (xHCI) are attached and receive the input.
 # Needs qemu-system-x86_64 and OVMF (Debian/Ubuntu: qemu-system-x86 ovmf).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -14,13 +15,14 @@ cp "$efi" "$out/esp/EFI/BOOT/BOOTX64.EFI"
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$out/vars.fd"
 rm -f "$out/serial.log" "$out/mon.sock" "$out"/*.png
 accel=tcg; [ -w /dev/kvm ] && accel=kvm
-# No USB keyboard here: QEMU sends monitor key presses to the newest keyboard,
-# and this test exercises the PS/2 path.
+usb=(); [ "${2:-}" = usb ] && usb=(-device qemu-xhci -device usb-kbd -device usb-mouse)
+# QEMU sends monitor key presses and mouse moves to the newest device, so
+# without "usb" this exercises the PS/2 path and with it the USB path.
 qemu-system-x86_64 -machine q35,accel=$accel -cpu max -m 2G -smp 2 -rtc base=utc \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file="$out/vars.fd" \
   -drive format=raw,file=fat:rw:"$out/esp" \
-  -vga std -display none -serial file:"$out/serial.log" \
+  "${usb[@]}" -vga std -display none -serial file:"$out/serial.log" \
   -monitor unix:"$out/mon.sock",server,nowait -no-reboot &
 qpid=$!
 for _ in $(seq 60); do

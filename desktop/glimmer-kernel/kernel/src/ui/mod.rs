@@ -6,12 +6,13 @@
 //! clock, and input. `draw` paints the first frame; then a kernel thread
 //! runs the interface at up to 100 frames a second, copying only what changed.
 //!
-//! Input: until the drivers thread delivers USB HID events, keyboard and
-//! mouse come from the i8042 PS/2 controller, polled here (ps2.rs).
+//! Input: USB keyboards and mice from the drivers (usb.rs), plus the i8042
+//! PS/2 controller where a machine or VM has one (ps2.rs).
 
 pub mod fb;
 mod ps2;
 mod rtc;
+mod usb;
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -34,6 +35,7 @@ struct Running {
     desk: Desktop,
     fb: Fb,
     input: ps2::Ps2,
+    usb: usb::Usb,
 }
 
 /// Start Glimmer: paint the first frame into `fb.back` (the caller presents
@@ -62,7 +64,7 @@ pub fn draw(fb: &mut Fb, f: &Facts) {
     crate::log!("ui: first frame in {} ms", (crate::kapi::time::now_ns() - t0) / 1_000_000);
     let input = ps2::Ps2::init();
     crate::log!("ui: input {}", input.describe());
-    let run = Box::new(Running { desk, fb: fb.twin(), input });
+    let run = Box::new(Running { desk, fb: fb.twin(), input, usb: usb::Usb::default() });
     crate::sched::spawn("glimmer-ui", run_loop, Box::into_raw(run) as usize);
 }
 
@@ -71,6 +73,7 @@ fn run_loop(arg: usize) {
     let mut last = crate::kapi::time::now_ns();
     let mut events: Vec<Event> = Vec::new();
     loop {
+        run.usb.poll(&mut events);
         run.input.poll(&mut events);
         let now = crate::kapi::time::now_ns();
         let ms = ((now - last) / 1_000_000) as u32;

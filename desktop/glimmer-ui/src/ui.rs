@@ -184,7 +184,8 @@ impl<'a, A: Copy> Ui<'a, A> {
         let base = r.y + (r.h + f.ascent() - 5) / 2;
         let avail = r.right() - 20 - x;
         if text.is_empty() {
-            f.draw(self.cv, x, base, placeholder, th.ink3);
+            // Leave room for the caret so it never covers the first letter.
+            f.draw(self.cv, x + 6, base, placeholder, th.ink3);
             if focused && caret {
                 self.cv.fill(Rect::new(x, r.y + 12, 2, r.h - 24), th.ink);
             }
