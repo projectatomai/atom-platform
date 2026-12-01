@@ -147,6 +147,8 @@ pub struct State {
     pub sem_releases: usize,
     pub kernels: Vec<SoftKernel>,
     pub version: String,
+    /// Golden table of the release this fake RM pretends to be.
+    pub abi_table: Golden,
     pub open_files: usize,
     pub gr: HashMap<u32, u32>,
 }
@@ -187,6 +189,7 @@ impl FakeRm {
                 sem_releases: 0,
                 kernels: Vec::new(),
                 version: version.into(),
+                abi_table: Golden::for_version(version),
                 open_files: 0,
                 gr,
             })),
@@ -389,7 +392,21 @@ impl Escape for FakeRm {
     unsafe fn unmap(&mut self, _ptr: *mut u8, _len: usize) {}
 }
 
+fn u32_at(b: &[u8], off: usize) -> u32 {
+    u32::from_le_bytes(b[off..off + 4].try_into().unwrap())
+}
+fn u64_at(b: &[u8], off: usize) -> u64 {
+    u64::from_le_bytes(b[off..off + 8].try_into().unwrap())
+}
+
 impl State {
+    fn abi_size(&self, name: &str) -> usize {
+        self.abi_table.sizes[name] as usize
+    }
+    fn abi_off(&self, name: &str) -> usize {
+        self.abi_table.offsets[name] as usize
+    }
+
     fn class_of(&self, h: NvHandle) -> Option<u32> {
         self.objects.get(&h).map(|o| o.class)
     }
@@ -427,12 +444,15 @@ impl State {
             TURING_USERMODE_A => (&[NV20_SUBDEVICE_0], need(0)),
             FERMI_VASPACE_A => (&[NV01_DEVICE_0], need(size_of::<NV_VASPACE_ALLOCATION_PARAMETERS>())),
             NV01_MEMORY_VIRTUAL => (&[NV01_DEVICE_0], need(size_of::<NV_MEMORY_VIRTUAL_ALLOCATION_PARAMS>())),
-            KEPLER_CHANNEL_GROUP_A => (&[NV01_DEVICE_0], need(size_of::<NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS>())),
-            FERMI_CONTEXT_SHARE_A => (&[KEPLER_CHANNEL_GROUP_A], need(size_of::<NV_CTXSHARE_ALLOCATION_PARAMETERS>())),
+            // Version-specific structs: sizes come from the driver release's golden table.
+            KEPLER_CHANNEL_GROUP_A => (&[NV01_DEVICE_0], need(self.abi_size("NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS"))),
+            FERMI_CONTEXT_SHARE_A => {
+                (&[KEPLER_CHANNEL_GROUP_A], need(self.abi_size("NV_CTXSHARE_ALLOCATION_PARAMETERS")))
+            }
             NV01_MEMORY_LOCAL_USER | NV01_MEMORY_SYSTEM => {
                 (&[NV01_DEVICE_0], need(size_of::<NV_MEMORY_ALLOCATION_PARAMS>()))
             }
-            AMPERE_CHANNEL_GPFIFO_A => (&[KEPLER_CHANNEL_GROUP_A], need(size_of::<NV_CHANNEL_ALLOC_PARAMS>())),
+            AMPERE_CHANNEL_GPFIFO_A => (&[KEPLER_CHANNEL_GROUP_A], need(self.abi_size("NV_CHANNEL_ALLOC_PARAMS"))),
             ADA_COMPUTE_A | AMPERE_DMA_COPY_B => (&[AMPERE_CHANNEL_GPFIFO_A], need(0)),
             GT200_DEBUGGER => (&[NV01_DEVICE_0], need(size_of::<NV83DE_ALLOC_PARAMETERS>())),
             _ => return NV_ERR_INVALID_CLASS,
@@ -477,15 +497,16 @@ impl State {
                 Kind::Virtual { limit: v.limit }
             }
             KEPLER_CHANNEL_GROUP_A => {
-                let t: NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS = rd(params);
-                if t.engineType != NV2080_ENGINE_TYPE_GRAPHICS {
+                if u32_at(params, self.abi_off("NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS.engineType"))
+                    != NV2080_ENGINE_TYPE_GRAPHICS
+                {
                     return NV_ERR_INVALID_ARGUMENT;
                 }
                 Kind::Tsg { scheduled: false }
             }
             FERMI_CONTEXT_SHARE_A => {
-                let c: NV_CTXSHARE_ALLOCATION_PARAMETERS = rd(params);
-                if self.class_of(c.hVASpace) != Some(FERMI_VASPACE_A) {
+                // hVASpace is the first member in every release.
+                if self.class_of(u32_at(params, 0)) != Some(FERMI_VASPACE_A) {
                     return NV_ERR_INVALID_ARGUMENT;
                 }
                 Kind::CtxShare
@@ -502,20 +523,39 @@ impl State {
                 Kind::Memory { kind, size: m.size }
             }
             AMPERE_CHANNEL_GPFIFO_A => {
-                let c: NV_CHANNEL_ALLOC_PARAMS = rd(params);
-                if self.class_of(c.hContextShare) != Some(FERMI_CONTEXT_SHARE_A)
-                    || self.class_of(c.hObjectError) != Some(NV01_MEMORY_SYSTEM)
-                    || !c.gpFifoEntries.is_power_of_two()
+                // Decoded with the release's golden offsets, not the crate's structs.
+                struct Ch {
+                    h_object_error: u32,
+                    h_object_buffer: u32,
+                    gp_fifo_offset: u64,
+                    gp_fifo_entries: u32,
+                    h_context_share: u32,
+                    h_userd: u32,
+                    userd_offset: u64,
+                }
+                let o = |f: &str| self.abi_off(&format!("NV_CHANNEL_ALLOC_PARAMS.{f}"));
+                let c = Ch {
+                    h_object_error: u32_at(params, 0),
+                    h_object_buffer: u32_at(params, 4),
+                    gp_fifo_offset: u64_at(params, o("gpFifoOffset")),
+                    gp_fifo_entries: u32_at(params, o("gpFifoEntries")),
+                    h_context_share: u32_at(params, o("hContextShare")),
+                    h_userd: u32_at(params, o("hUserdMemory")),
+                    userd_offset: u64_at(params, o("userdOffset")),
+                };
+                if self.class_of(c.h_context_share) != Some(FERMI_CONTEXT_SHARE_A)
+                    || self.class_of(c.h_object_error) != Some(NV01_MEMORY_SYSTEM)
+                    || !c.gp_fifo_entries.is_power_of_two()
                 {
                     return NV_ERR_INVALID_ARGUMENT;
                 }
                 // The ring must be GPU-mapped memory of hObjectBuffer; USERD must fit in hUserdMemory.
                 let ring_ok = self.va_maps.iter().any(|m| {
-                    m.2 == c.hObjectBuffer
-                        && c.gpFifoOffset >= m.0
-                        && c.gpFifoOffset + 8 * c.gpFifoEntries as u64 <= m.0 + m.1
+                    m.2 == c.h_object_buffer
+                        && c.gp_fifo_offset >= m.0
+                        && c.gp_fifo_offset + 8 * c.gp_fifo_entries as u64 <= m.0 + m.1
                 });
-                let userd_ok = matches!(self.objects.get(&c.hUserdMemory[0]), Some(Object { kind: Kind::Memory { size, .. }, .. }) if c.userdOffset[0] + 0x200 <= *size);
+                let userd_ok = matches!(self.objects.get(&c.h_userd), Some(Object { kind: Kind::Memory { size, .. }, .. }) if c.userd_offset + 0x200 <= *size);
                 if !ring_ok || !userd_ok {
                     self.errors.push("GPFIFO ring/USERD not inside the given memory".into());
                     return NV_ERR_INVALID_ARGUMENT;
@@ -523,10 +563,10 @@ impl State {
                 let index = self.channels.len();
                 self.channels.push(ChannelState {
                     handle: 0,
-                    ring_va: c.gpFifoOffset,
-                    entries: c.gpFifoEntries,
-                    userd: c.hUserdMemory[0],
-                    userd_off: c.userdOffset[0],
+                    ring_va: c.gp_fifo_offset,
+                    entries: c.gp_fifo_entries,
+                    userd: c.h_userd,
+                    userd_off: c.userd_offset,
                     token: FAKE_TOKEN_BASE + index as u32,
                     gp_get: 0,
                     subc: [0; 8],

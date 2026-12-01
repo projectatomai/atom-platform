@@ -12,7 +12,7 @@ use gpu_compute::backend::{RmClient, VersionPolicy};
 use gpu_compute::cubin::{Arg, Cubin};
 use gpu_compute::error::Error;
 use gpu_compute::gpu::{Gpu, MemKind, OpenOptions};
-use gpu_compute::rm::RM_VERSION;
+use gpu_compute::rm::Abi;
 use gpu_compute::rm::escape::NV_RM_API_VERSION_CMD_STRICT;
 
 fn soft_kernels() -> Vec<SoftKernel> {
@@ -27,8 +27,8 @@ fn soft_kernels() -> Vec<SoftKernel> {
     v
 }
 
-fn open() -> (FakeRm, SoftGpu, Gpu<RmClient<FakeRm>>) {
-    let fake = FakeRm::new(RM_VERSION);
+fn open(abi: Abi) -> (FakeRm, SoftGpu, Gpu<RmClient<FakeRm>>) {
+    let fake = FakeRm::new(abi.version());
     fake.lock().kernels = soft_kernels();
     let soft = fake.start_gpu();
     let rm = RmClient::open(fake.clone(), VersionPolicy::Exact).expect("RmClient::open");
@@ -60,9 +60,9 @@ fn bytes_f32(b: &[u8]) -> Vec<f32> {
     b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()
 }
 
-#[test]
-fn open_sequence_and_doorbell() {
-    let (fake, soft, gpu) = open();
+fn open_sequence_and_doorbell(abi: Abi) {
+    let (fake, soft, gpu) = open(abi);
+    assert_eq!(gpu.info.abi, Some(abi));
     assert_eq!(gpu.info.compute_class, gpu_compute::rm::classes::ADA_COMPUTE_A);
     assert_eq!(gpu.info.sm_version, 0x809);
     assert_eq!(gpu.info.sm_count(), 128);
@@ -100,9 +100,8 @@ fn version_mismatch_is_refused() {
     assert!(RmClient::open(fake, VersionPolicy::SameMajor).is_ok());
 }
 
-#[test]
-fn upload_download_roundtrip() {
-    let (fake, _soft, mut gpu) = open();
+fn upload_download_roundtrip(abi: Abi) {
+    let (fake, _soft, mut gpu) = open(abi);
     // Larger than the 1 MiB staging buffer: exercises chunking.
     let data: Vec<u8> = (0..(3 << 20) + 123).map(|i| (i * 7 + 3) as u8).collect();
     let buf = gpu.alloc(MemKind::Vidmem, data.len() as u64, false).unwrap();
@@ -114,9 +113,8 @@ fn upload_download_roundtrip() {
     assert_clean(&fake);
 }
 
-#[test]
-fn vecadd_end_to_end() {
-    let (fake, _soft, mut gpu) = open();
+fn vecadd_end_to_end(abi: Abi) {
+    let (fake, _soft, mut gpu) = open(abi);
     let k = gpu.load_kernel(VECADD, "vecadd").unwrap();
     let n = 100_003usize; // not a multiple of the block size
     let a: Vec<f32> = (0..n).map(|i| i as f32 * 0.5).collect();
@@ -151,9 +149,8 @@ fn vecadd_end_to_end() {
     assert_clean(&fake);
 }
 
-#[test]
-fn sgemm_end_to_end() {
-    let (fake, _soft, mut gpu) = open();
+fn sgemm_end_to_end(abi: Abi) {
+    let (fake, _soft, mut gpu) = open(abi);
     let k = gpu.load_kernel(SGEMM, "sgemm_tiled").unwrap();
     let (m, n, kk) = (70usize, 45usize, 33usize);
     let a: Vec<f32> = (0..m * kk).map(|i| ((i % 13) as f32 - 6.0) * 0.25).collect();
@@ -196,9 +193,8 @@ fn sgemm_end_to_end() {
     assert_clean(&fake);
 }
 
-#[test]
-fn many_submissions_wrap_the_ring() {
-    let (fake, _soft, mut gpu) = open();
+fn many_submissions_wrap_the_ring(abi: Abi) {
+    let (fake, _soft, mut gpu) = open(abi);
     let buf = gpu.alloc(MemKind::Vidmem, 0x1000, false).unwrap();
     // More than the 1024-entry ring: forces the drain/reuse path.
     for i in 0..1100u32 {
@@ -208,4 +204,46 @@ fn many_submissions_wrap_the_ring() {
     gpu.download(&buf, 0, &mut out).unwrap();
     assert_eq!(u32::from_le_bytes(out), 1099);
     assert_clean(&fake);
+}
+
+/// Every end-to-end test runs once per RM ABI (the fake RM then checks parameter
+/// sizes and decodes channel parameters with that release's golden table).
+macro_rules! per_abi {
+    ($($name:ident),*) => {
+        mod r620 { use super::*; $( #[test] fn $name() { super::$name(Abi::R620_70_06) } )* }
+        mod r595 { use super::*; $( #[test] fn $name() { super::$name(Abi::R595_91_07) } )* }
+    };
+}
+per_abi!(
+    open_sequence_and_doorbell,
+    upload_download_roundtrip,
+    vecadd_end_to_end,
+    sgemm_end_to_end,
+    many_submissions_wrap_the_ring
+);
+
+#[test]
+fn abi_is_chosen_from_the_driver_version() {
+    for (v, abi) in [("620.70.06", Abi::R620_70_06), ("595.91.07", Abi::R595_91_07)] {
+        let rm = RmClient::open(FakeRm::new(v), VersionPolicy::Exact).unwrap();
+        assert_eq!(gpu_compute::backend::RmBackend::abi(&rm), abi);
+    }
+    // Relaxed: same major as a supported release selects that release's ABI.
+    let rm = RmClient::open(FakeRm::new("595.58.03"), VersionPolicy::SameMajor).unwrap();
+    assert_eq!(gpu_compute::backend::RmBackend::abi(&rm), Abi::R595_91_07);
+    assert!(RmClient::open(FakeRm::new("595.58.03"), VersionPolicy::Exact).is_err());
+}
+
+#[test]
+fn wrong_abi_struct_sizes_are_refused() {
+    // A 595 driver must reject 620-sized TSG parameters (and vice versa): the fake checks
+    // paramsSize against the release's golden table, so opening with a mismatched pair fails.
+    let fake = FakeRm::new("595.91.07");
+    fake.lock().abi_table = common::Golden::load(); // pretend the driver were 620-shaped
+    fake.lock().kernels = soft_kernels();
+    let _soft = fake.start_gpu();
+    let rm = RmClient::open(fake.clone(), VersionPolicy::Exact).unwrap();
+    assert!(
+        Gpu::open(rm, OpenOptions { staging_bytes: 1 << 20, wait_spins: 50_000_000, ..Default::default() }).is_err()
+    );
 }
