@@ -425,6 +425,15 @@ pub fn spawn(path: &str, argv: &[&str], sys: SystemInfo) -> Result<u32, &'static
 }
 
 /// Wall clock from the CMOS real-time clock (assumed UTC), read once.
+/// Wall-clock time: nanoseconds since 1970-01-01 UTC (CMOS at boot plus
+/// the monotonic clock). 0 until `init_clock` runs.
+pub fn unix_now_ns() -> u64 {
+    match BOOT_EPOCH_NS.load(Ordering::Relaxed) {
+        0 => 0,
+        b => b + crate::kapi::time::now_ns(),
+    }
+}
+
 pub fn init_clock() {
     fn cmos(r: u8) -> u8 {
         unsafe {
