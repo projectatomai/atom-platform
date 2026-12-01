@@ -1,5 +1,5 @@
 # ATOM products and Glimmer — consolidated requirements
-Revision: 2026-11-30. All products are concepts in development, not available for purchase. ATOM is hardware; Glimmer is software; Project Atom is the movement. Latest decisions supersede conflicting prior proposals.
+Revision: 2026-11-30. All products are concepts in development, not available for purchase. ATOM is hardware; Glimmer is software; Project Atom is the movement. Every Project ATOM company is for-profit; no nonprofit, church or other tax-exempt structures. Latest decisions supersede conflicting prior proposals.
 
 ## ATOM Communicator
 A rugged, battery-first handheld communicator with premium approximately 6.5–6.7-inch OLED, protective grippy matte black enclosure, white Atom symbol, physical camera and flashlight controls, dedicated flashlight, AI action button, fingerprint and face authentication, premium stereo speakers and microphones. Single physical nano-SIM, unlocked 5G/LTE, Wi-Fi and Bluetooth; no eSIM. Conventional carrier voice, SMS/MMS with green bubbles, simple contacts and call history. NFC Bitcoin payments between Communicators only (tap two Communicators to send Bitcoin; no other NFC devices, terminals or cards); see communicator-nfc-bitcoin-2026-11-30.md. No satellite dependency at launch. Replaceable battery, modular display/ports/buttons, standard Torx. Evaluate Linux ARM board, modem/IMS, antenna bands, carrier approvals, emergency calls, drop and battery testing.
@@ -23,10 +23,13 @@ Compact decor-friendly wireless laser projector with soft neutral fabric/rounded
 Simple matte black wireless gamepad, two remembered hosts and physical switch, Hall-effect sticks, D-pad, action buttons, triggers, USB-C and replaceable rechargeable battery. No cellular or screen. Test latency, switching, Linux compatibility, durability.
 
 ## Parts and distribution
-Standard Torx, reversible assembly, independently serviceable modules, no artificial parts pairing, public repair manuals, free replacement batteries without mandatory trade-in; voluntary safe recycling. Communicator and Desktop sold at cost exclusively via projectatom.ai and Glimmer, worldwide day-one target subject to legal and certification restrictions. Shared inventory/order/support backend, transparent cost accounting, international battery shipping and funding validation.
+Standard Torx, reversible assembly, independently serviceable modules, no artificial parts pairing, public repair manuals, free replacement batteries without mandatory trade-in; voluntary safe recycling. Communicator and Desktop sold at low prices exclusively via projectatom.ai and Glimmer, worldwide day-one target subject to legal and certification restrictions. Shared inventory/order/support backend, pricing, international battery shipping and funding validation.
 
 ## Glimmer OS and software
 Linux foundation, native AMD/NVIDIA support as applicable; local small model and routed medium/large models, offline-first encrypted local storage and optional cloud sync, mandatory VPN with appropriate carrier emergency-service handling. Integrated OpenTalon tasks, Jotley transcription, Inkspring composer, Markdown knowledge library and simple browser. Private photos/videos with local, computer transfer or optional cloud storage; original quality export. Bitcoin-only wallet with explicit transaction review and fresh device-backed biometric authorization bound to exact payment; no autonomous spending. NFC is used only for Communicator-to-Communicator Bitcoin payments. Glimmer media unified discovery, authorized acquisition, deduplication and playback; see media architecture document. No proprietary messaging protocol. Biometric onboarding and recovery require security validation.
+
+## ATOM Homes
+A for-profit house company that prints low-cost homes. Buyers can add optional cleaning and maintenance services at purchase. See atom-homes-2026-11-30.md.
 
 ## Research projects
 Rocket Group: future authorized satellite connectivity and orbital debris capture; no Gen 1 satellite dependency. Water/soda delivery: reusable containers, collection and material recovery. Public archive: versioned snapshots, checksums, exclude private records and secrets; authorized torrent archive. Publish original plans under CC0 where rights permit; preserve third-party licenses.
