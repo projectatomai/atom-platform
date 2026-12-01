@@ -1,0 +1,12 @@
+[package]
+name = "nvidia-glue"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Runs NVIDIA's open GPU driver core (RM + NVKMS) on the Glimmer kernel: the OS layer it needs, written in Rust."
+
+[lib]
+name = "nvidia_glue"
+path = "src/lib.rs"
+
+[dependencies]

@@ -1,0 +1,7 @@
+[build]
+target = "x86_64-unknown-linux-gnu"
+
+# NVIDIA's cores are built with -mcmodel=kernel and -fno-pic: they link only
+# into a non-PIE program in the low 2 GiB (or a kernel in the top 2 GiB).
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "relocation-model=static", "-C", "link-arg=-no-pie"]

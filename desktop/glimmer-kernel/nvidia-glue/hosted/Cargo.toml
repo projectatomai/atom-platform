@@ -1,0 +1,26 @@
+# Standalone (not a workspace member): it targets Linux, not the kernel.
+[workspace]
+
+[package]
+name = "nvidia-glue-hosted"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Runs nvidia-glue and NVIDIA's cores as a Linux program, to test the OS layer without booting."
+publish = false
+
+[dependencies]
+nvidia-glue = { path = ".." }
+libc = "0.2"
+
+[profile.dev]
+panic = "abort"
+
+[profile.dev.package.nvidia-glue]
+codegen-units = 1
+
+[profile.release]
+panic = "abort"
+
+[profile.release.package.nvidia-glue]
+codegen-units = 1

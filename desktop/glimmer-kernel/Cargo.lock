@@ -23,3 +23,7 @@ dependencies = [
 [[package]]
 name = "linux-abi"
 version = "0.1.0"
+
+[[package]]
+name = "nvidia-glue"
+version = "0.2.0"
