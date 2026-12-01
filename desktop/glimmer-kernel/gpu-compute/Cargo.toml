@@ -19,6 +19,10 @@ linux = ["std", "dep:libc"]
 [dependencies]
 libc = { version = "0.2", optional = true }
 
+[[example]]
+name = "vecadd_linux"
+required-features = ["linux"]
+
 [profile.dev]
 panic = "unwind"
 
