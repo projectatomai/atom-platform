@@ -1,9 +1,9 @@
 //! Networking: NIC drivers behind the `Nic` trait, and a small IPv4 stack
-//! (Ethernet, ARP, IPv4, ICMP, UDP, DHCP, DNS).
+//! (Ethernet, ARP, IPv4, ICMP, UDP, DHCP, DNS, TCP).
 //!
 //! One interface for now (the first supported NIC). Everything is polled from
 //! `drivers::poll`; the stack lives behind one spin lock, and the public API
-//! (`udp`, `dns`, `icmp` functions) is non-blocking. `block_on` turns any of
+//! (`tcp`, `udp`, `dns`, `icmp` functions) is non-blocking. `block_on` turns any of
 //! it into a blocking call for code that runs outside the poll loop.
 
 #![allow(dead_code)]
@@ -15,6 +15,7 @@ pub mod eth;
 pub mod icmp;
 pub mod intel;
 pub mod ipv4;
+pub mod tcp;
 pub mod udp;
 
 use super::hal::{self, PciDevice};
@@ -156,6 +157,7 @@ pub struct Stack {
     pub icmp: icmp::Icmp,
     pub udp: udp::Udp,
     pub dns: dns::Dns,
+    pub tcp: tcp::Tcp,
     last_link: Link,
 }
 
@@ -189,6 +191,8 @@ impl Stack {
         arp::tick(&mut self.iface, now);
         dhcp::tick(self, now);
         self.dns.tick(&mut self.iface, now);
+        self.tcp.tick(&mut self.iface, now);
+        self.tcp.flush(&mut self.iface, now);
     }
 }
 
@@ -220,6 +224,7 @@ pub fn init(devs: &[PciDevice]) -> Vec<String> {
         icmp: icmp::Icmp::default(),
         udp: udp::Udp::default(),
         dns: dns::Dns::default(),
+        tcp: tcp::Tcp::new(),
         last_link: Link { up: false, mbps: 0, full_duplex: false },
     });
     let t0 = now_ms();

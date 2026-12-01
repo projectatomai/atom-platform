@@ -1,7 +1,7 @@
 //! IPv4: header checksum, routing to the gateway, input dispatch.
 //! Fragments are dropped (no reassembly yet); we never fragment (DF set).
 
-use super::{arp, eth, icmp, udp, Iface, Ip, Stack, BROADCAST_MAC, ZERO_IP};
+use super::{arp, eth, icmp, tcp, udp, Iface, Ip, Stack, BROADCAST_MAC, ZERO_IP};
 use alloc::vec::Vec;
 
 pub const PROTO_ICMP: u8 = 1;
@@ -110,6 +110,12 @@ pub fn input(s: &mut Stack, p: &[u8], now: u64) {
     match proto {
         PROTO_ICMP => icmp::input(s, src, dst, payload, now),
         PROTO_UDP => udp::input(s, src, dst, payload, now),
+        PROTO_TCP => {
+            if dst == me {
+                let Stack { iface, tcp, .. } = s;
+                tcp::input(tcp, iface, src, dst, payload, now)
+            }
+        }
         _ => {}
     }
 }
