@@ -1,0 +1,133 @@
+//
+// sgemm_tiled: C = alpha * A * B + beta * C, row-major, fp32.
+// A is M x K, B is K x N, C is M x N. 16x16 thread block, 16x16 shared-memory tiles.
+// Grid: (ceil(N/16), ceil(M/16), 1). Handles edges (any M, N, K).
+// Params: (const float* A, const float* B, float* C, u32 M, u32 N, u32 K, f32 alpha, f32 beta)
+// Hand-written PTX for sm_89.
+//
+.version 8.0
+.target sm_89
+.address_size 64
+
+.visible .entry sgemm_tiled(
+    .param .u64 p_A,
+    .param .u64 p_B,
+    .param .u64 p_C,
+    .param .u32 p_M,
+    .param .u32 p_N,
+    .param .u32 p_K,
+    .param .f32 p_alpha,
+    .param .f32 p_beta
+)
+.reqntid 16, 16, 1
+{
+    .reg .pred  %p<8>;
+    .reg .b32   %r<40>;
+    .reg .f32   %f<12>;
+    .reg .b64   %rd<20>;
+    .shared .align 4 .f32 tileA[256];
+    .shared .align 4 .f32 tileB[256];
+
+    ld.param.u64    %rd1, [p_A];
+    ld.param.u64    %rd2, [p_B];
+    ld.param.u64    %rd3, [p_C];
+    ld.param.u32    %r1, [p_M];
+    ld.param.u32    %r2, [p_N];
+    ld.param.u32    %r3, [p_K];
+    ld.param.f32    %f1, [p_alpha];
+    ld.param.f32    %f2, [p_beta];
+    cvta.to.global.u64  %rd1, %rd1;
+    cvta.to.global.u64  %rd2, %rd2;
+    cvta.to.global.u64  %rd3, %rd3;
+
+    mov.u32         %r4, %tid.x;            // tx
+    mov.u32         %r5, %tid.y;            // ty
+    mov.u32         %r6, %ctaid.x;
+    mov.u32         %r7, %ctaid.y;
+    shl.b32         %r8, %r6, 4;
+    add.u32         %r8, %r8, %r4;          // col = bx*16 + tx
+    shl.b32         %r9, %r7, 4;
+    add.u32         %r9, %r9, %r5;          // row = by*16 + ty
+
+    // shared addresses: &tileA[ty*16+tx], &tileB[ty*16+tx]
+    shl.b32         %r10, %r5, 4;
+    add.u32         %r10, %r10, %r4;
+    shl.b32         %r10, %r10, 2;
+    mov.u32         %r11, tileA;
+    mov.u32         %r12, tileB;
+    add.u32         %r13, %r11, %r10;       // &tileA[ty][tx]
+    add.u32         %r14, %r12, %r10;       // &tileB[ty][tx]
+    shl.b32         %r15, %r5, 6;
+    add.u32         %r15, %r11, %r15;       // &tileA[ty][0]
+    shl.b32         %r16, %r4, 2;
+    add.u32         %r16, %r12, %r16;       // &tileB[0][tx]
+
+    mov.f32         %f3, 0f00000000;        // acc
+    mov.u32         %r17, 0;                // t (k-tile base)
+
+TILE_LOOP:
+    setp.ge.u32     %p1, %r17, %r3;
+    @%p1 bra        TILE_DONE;
+
+    // tileA[ty][tx] = (row < M && t+tx < K) ? A[row*K + t+tx] : 0
+    add.u32         %r18, %r17, %r4;
+    setp.lt.u32     %p2, %r9, %r1;
+    setp.lt.u32     %p3, %r18, %r3;
+    and.pred        %p2, %p2, %p3;
+    mov.f32         %f4, 0f00000000;
+    @!%p2 bra       A_STORE;
+    mad.lo.s32      %r19, %r9, %r3, %r18;
+    mul.wide.u32    %rd4, %r19, 4;
+    add.s64         %rd5, %rd1, %rd4;
+    ld.global.f32   %f4, [%rd5];
+A_STORE:
+    st.shared.f32   [%r13], %f4;
+
+    // tileB[ty][tx] = (t+ty < K && col < N) ? B[(t+ty)*N + col] : 0
+    add.u32         %r20, %r17, %r5;
+    setp.lt.u32     %p4, %r20, %r3;
+    setp.lt.u32     %p5, %r8, %r2;
+    and.pred        %p4, %p4, %p5;
+    mov.f32         %f5, 0f00000000;
+    @!%p4 bra       B_STORE;
+    mad.lo.s32      %r21, %r20, %r2, %r8;
+    mul.wide.u32    %rd6, %r21, 4;
+    add.s64         %rd7, %rd2, %rd6;
+    ld.global.f32   %f5, [%rd7];
+B_STORE:
+    st.shared.f32   [%r14], %f5;
+    bar.sync        0;
+
+    // acc += sum_k tileA[ty][k] * tileB[k][tx]
+    mov.u32         %r22, 0;
+INNER:
+    shl.b32         %r23, %r22, 2;
+    add.u32         %r24, %r15, %r23;       // &tileA[ty][k]
+    shl.b32         %r25, %r22, 6;
+    add.u32         %r26, %r16, %r25;       // &tileB[k][tx]
+    ld.shared.f32   %f6, [%r24];
+    ld.shared.f32   %f7, [%r26];
+    fma.rn.f32      %f3, %f6, %f7, %f3;
+    add.u32         %r22, %r22, 1;
+    setp.lt.u32     %p6, %r22, 16;
+    @%p6 bra        INNER;
+
+    bar.sync        0;
+    add.u32         %r17, %r17, 16;
+    bra             TILE_LOOP;
+
+TILE_DONE:
+    setp.ge.u32     %p7, %r9, %r1;
+    @%p7 bra        DONE;
+    setp.ge.u32     %p7, %r8, %r2;
+    @%p7 bra        DONE;
+    mad.lo.s32      %r27, %r9, %r2, %r8;
+    mul.wide.u32    %rd8, %r27, 4;
+    add.s64         %rd9, %rd3, %rd8;
+    ld.global.f32   %f8, [%rd9];
+    mul.f32         %f9, %f8, %f2;
+    fma.rn.f32      %f10, %f3, %f1, %f9;
+    st.global.f32   [%rd9], %f10;
+DONE:
+    ret;
+}
