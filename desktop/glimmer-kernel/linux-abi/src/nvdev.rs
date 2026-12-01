@@ -16,7 +16,7 @@ use core::cell::RefCell;
 
 use crate::core_api::Cache;
 use crate::errno::*;
-use crate::vfs::{File, MmapSource, Stat, UserMem, mode};
+use crate::vfs::{DeviceMapping, File, MmapSource, Stat, UserMem, mode};
 
 /// `NV_IOCTL_MAGIC`
 pub const NV_IOCTL_MAGIC: u32 = b'F' as u32;
@@ -88,10 +88,12 @@ pub trait NvRm {
     /// `minor == None` opens nvidiactl.
     fn open(&mut self, minor: Option<u32>) -> Result<u64, i32>;
     fn close(&mut self, file: u64);
-    /// Run escape `nr` with the parameter block `args` (copied in and out by us).
-    fn ioctl(&mut self, file: u64, nr: u32, args: &mut [u8]) -> Result<(), i32>;
-    /// Physical pages behind an mmap at `offset` after NV_ESC_RM_MAP_MEMORY.
-    fn mmap_info(&mut self, file: u64, offset: u64, len: u64) -> Result<Vec<PhysRange>, i32>;
+    /// Run escape `nr` with the parameter block `args` (copied in and out by
+    /// us). `fds` maps the process's open NVIDIA fds to their RM files, for
+    /// escapes that name another fd (RM_MAP_MEMORY, ALLOC_OS_EVENT).
+    fn ioctl(&mut self, file: u64, nr: u32, args: &mut [u8], fds: &[(i32, u64)]) -> Result<(), i32>;
+    /// Physical pages behind an mmap after NV_ESC_RM_MAP_MEMORY.
+    fn mmap_info(&mut self, file: u64, offset: u64, len: u64) -> Result<DeviceMapping, i32>;
 }
 
 /// Our UVM implementation (replaces Linux nvidia-uvm). UVM ioctls use plain
@@ -109,13 +111,15 @@ pub struct NvFile {
     rm: Rc<RefCell<dyn NvRm>>,
     handle: u64,
     rdev: u64,
+    /// The process's NVIDIA fds, refreshed by the syscall layer before each ioctl.
+    pub fds: Vec<(i32, u64)>,
 }
 
 impl NvFile {
     pub fn open(rm: Rc<RefCell<dyn NvRm>>, minor: Option<u32>) -> Result<Self, Errno> {
         let handle = rm.borrow_mut().open(minor).map_err(|e| e as Errno)?;
         let rdev = ((crate::vfs::NVIDIA_MAJOR as u64) << 8) | minor.unwrap_or(crate::vfs::NVIDIACTL_MINOR) as u64;
-        Ok(NvFile { rm, handle, rdev })
+        Ok(NvFile { rm, handle, rdev, fds: Vec::new() })
     }
 }
 
@@ -150,24 +154,23 @@ impl File for NvFile {
         }
         let mut buf = alloc::vec![0u8; size];
         mem.read_user(ptr, &mut buf)?;
-        self.rm.borrow_mut().ioctl(self.handle, nr, &mut buf).map_err(|e| e as Errno)?;
+        self.rm.borrow_mut().ioctl(self.handle, nr, &mut buf, &self.fds).map_err(|e| e as Errno)?;
         mem.write_user(ptr, &buf)?;
         Ok(0)
     }
 
     fn mmap(&mut self, offset: u64, len: u64) -> Result<MmapSource, Errno> {
-        let ranges = self.rm.borrow_mut().mmap_info(self.handle, offset, len).map_err(|e| e as Errno)?;
-        single_range(&ranges, len)
+        let m = self.rm.borrow_mut().mmap_info(self.handle, offset, len).map_err(|e| e as Errno)?;
+        Ok(MmapSource::Device(m))
     }
-}
 
-/// The current `ProcessCore::map` takes one physical range per call; RM
-/// mappings of BAR1 / USERD / pinned sysmem are contiguous in practice.
-/// Split mappings are refused until the core grows a scatter variant.
-fn single_range(ranges: &[PhysRange], len: u64) -> Result<MmapSource, Errno> {
-    match ranges {
-        [r] if r.len >= len => Ok(MmapSource::Physical { phys: r.phys, cache: r.cache }),
-        _ => Err(ENOTSUP),
+    fn nv_handle(&self) -> Option<u64> {
+        Some(self.handle)
+    }
+
+    fn set_nv_fds(&mut self, fds: &[(i32, u64)]) {
+        self.fds.clear();
+        self.fds.extend_from_slice(fds);
     }
 }
 
@@ -197,8 +200,9 @@ impl File for UvmFile {
         self.uvm.borrow_mut().ioctl(self.handle, cmd, arg, mem).map_err(|e| e as Errno)
     }
     fn mmap(&mut self, offset: u64, len: u64) -> Result<MmapSource, Errno> {
-        let ranges = self.uvm.borrow_mut().mmap_info(self.handle, offset, len).map_err(|e| e as Errno)?;
-        single_range(&ranges, len)
+        let r = self.uvm.borrow_mut().mmap_info(self.handle, offset, len).map_err(|e| e as Errno)?;
+        let cache = r.first().map(|x| x.cache).ok_or(ENODEV)?;
+        Ok(MmapSource::Device(DeviceMapping { ranges: r.iter().map(|x| (x.phys, x.len)).collect(), cache, writable: true, hold: None }))
     }
 }
 
@@ -254,15 +258,22 @@ pub(crate) mod tests {
         fn close(&mut self, f: u64) {
             self.closed.push(f);
         }
-        fn ioctl(&mut self, f: u64, nr: u32, args: &mut [u8]) -> Result<(), i32> {
+        fn ioctl(&mut self, f: u64, nr: u32, args: &mut [u8], _fds: &[(i32, u64)]) -> Result<(), i32> {
             self.calls.push((f, nr, args.len()));
             if nr == NV_ESC_RM_ALLOC {
                 args[4..8].copy_from_slice(&0xcafe_0001u32.to_le_bytes()); // hObjectNew
             }
             Ok(())
         }
-        fn mmap_info(&mut self, _f: u64, off: u64, len: u64) -> Result<Vec<PhysRange>, i32> {
-            Ok(alloc::vec![PhysRange { phys: 0xf000_0000 + off, len, cache: Cache::WriteCombined }])
+        fn mmap_info(&mut self, _f: u64, off: u64, len: u64) -> Result<DeviceMapping, i32> {
+            // Two discontiguous halves, like scattered sysmem pages.
+            let half = len / 2;
+            Ok(DeviceMapping {
+                ranges: alloc::vec![(0xf000_0000 + off, half), (0xe000_0000, len - half)],
+                cache: Cache::WriteCombined,
+                writable: true,
+                hold: Some(Box::new(42u32)),
+            })
         }
     }
 
@@ -329,9 +340,13 @@ pub(crate) mod tests {
     fn mmap_returns_write_combined_aperture() {
         let rm = Rc::new(RefCell::new(FakeRm::default()));
         let mut f = NvFile::open(rm, Some(0)).unwrap();
-        assert_eq!(
-            f.mmap(0x2000, 0x1000).unwrap(),
-            MmapSource::Physical { phys: 0xf000_2000, cache: Cache::WriteCombined }
-        );
+        match f.mmap(0x2000, 0x2000).unwrap() {
+            MmapSource::Device(m) => {
+                assert_eq!(m.ranges, alloc::vec![(0xf000_2000, 0x1000), (0xe000_0000, 0x1000)]);
+                assert_eq!(m.cache, Cache::WriteCombined);
+            }
+            _ => panic!("expected a device mapping"),
+        }
+        assert_eq!(f.nv_handle(), Some(1));
     }
 }

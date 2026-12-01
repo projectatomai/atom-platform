@@ -24,13 +24,28 @@ pub struct Stat {
     pub ino: u64,
 }
 
+/// Physical memory a device hands out for an mmap (GPU apertures, USERD,
+/// pinned system memory): ranges laid back to back from the mapping start.
+pub struct DeviceMapping {
+    pub ranges: alloc::vec::Vec<(u64, u64)>,
+    pub cache: crate::core_api::Cache,
+    pub writable: bool,
+    /// Kept alive as long as the mapping exists (RM's sysmem refcount).
+    pub hold: Option<Box<dyn core::any::Any>>,
+}
+
+impl core::fmt::Debug for DeviceMapping {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("DeviceMapping").field("ranges", &self.ranges).field("cache", &self.cache).finish()
+    }
+}
+
 /// A mapping request handed back by a file's `mmap`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum MmapSource {
     /// Copy-on-write private pages filled from the file (regular files).
     FileCopy,
-    /// Physical memory the device hands out (GPU apertures, pinned RAM).
-    Physical { phys: u64, cache: crate::core_api::Cache },
+    Device(DeviceMapping),
 }
 
 /// Access to the calling process's memory.
@@ -70,6 +85,12 @@ pub trait File {
     fn mmap(&mut self, _offset: u64, _len: u64) -> Result<MmapSource, Errno> {
         Err(ENODEV)
     }
+    /// The RM file handle behind an NVIDIA device fd (for the RM's fd lookups).
+    fn nv_handle(&self) -> Option<u64> {
+        None
+    }
+    /// Called before `ioctl` on NVIDIA files with the process's NVIDIA fds.
+    fn set_nv_fds(&mut self, _fds: &[(i32, u64)]) {}
     /// Readiness for poll: (readable, writable).
     fn poll(&self) -> (bool, bool) {
         (true, true)

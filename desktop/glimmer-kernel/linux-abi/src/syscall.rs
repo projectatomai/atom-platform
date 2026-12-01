@@ -61,6 +61,8 @@ pub struct Linux<C: ProcessCore> {
     /// Per-thread signal masks, keyed by tid.
     sigmask: alloc::collections::BTreeMap<u32, u64>,
     nonblock: Vec<i32>,
+    /// Device mappings (start → length, plan holder) kept until munmap.
+    device_maps: alloc::collections::BTreeMap<u64, (u64, Option<Box<dyn core::any::Any>>)>,
     timerfds: Vec<i32>,
 }
 
@@ -95,6 +97,7 @@ impl<C: ProcessCore> Linux<C> {
             sigactions: alloc::vec![[0u8; 32]; 65],
             sigmask: alloc::collections::BTreeMap::new(),
             nonblock: Vec::new(),
+            device_maps: alloc::collections::BTreeMap::new(),
             timerfds: Vec::new(),
         }
     }
@@ -205,8 +208,31 @@ impl<C: ProcessCore> Linux<C> {
         let h = self.fds.get(fd as i32)?;
         let src = h.borrow_mut().mmap(off, len);
         match src {
-            Ok(MmapSource::Physical { phys, cache }) => {
-                Ok(self.core.map(addr, len, pr, Backing::Physical { phys, cache }, fixed)? as i64)
+            Ok(MmapSource::Device(m)) => {
+                let total: u64 = m.ranges.iter().map(|r| r.1).sum();
+                if total < len || m.ranges.is_empty() {
+                    return Err(ENXIO);
+                }
+                let pr = if m.writable { pr } else { pr & !prot::WRITE };
+                let at = if m.ranges.len() == 1 {
+                    let (phys, _) = m.ranges[0];
+                    self.core.map(addr, len, pr, Backing::Physical { phys, cache: m.cache }, fixed)?
+                } else {
+                    // Reserve the span, then lay each physical range over it.
+                    let at = self.core.map(addr, len, 0, Backing::Anonymous, fixed)?;
+                    let mut off = 0;
+                    for &(phys, rlen) in &m.ranges {
+                        if off >= len {
+                            break;
+                        }
+                        let n = rlen.min(len - off);
+                        self.core.map(at + off, n, pr, Backing::Physical { phys, cache: m.cache }, true)?;
+                        off += n;
+                    }
+                    at
+                };
+                self.device_maps.insert(at, (len, m.hold));
+                Ok(at as i64)
             }
             Ok(MmapSource::FileCopy) | Err(ENODEV) => {
                 // Regular file: map anonymous writable, copy contents, then protect.
@@ -397,6 +423,16 @@ impl<C: ProcessCore> Linux<C> {
             }
             nr::IOCTL => {
                 let h = self.fds.get(fd)?;
+                if h.borrow().nv_handle().is_some() {
+                    let nv: Vec<(i32, u64)> = self
+                        .fds
+                        .iter()
+                        .filter(|(i, _)| *i != fd)
+                        .filter_map(|(i, f)| f.try_borrow().ok().and_then(|f| f.nv_handle()).map(|n| (i, n)))
+                        .chain(h.borrow().nv_handle().map(|n| (fd, n)))
+                        .collect();
+                    h.borrow_mut().set_nv_fds(&nv);
+                }
                 let r = h.borrow_mut().ioctl(a[1] as u32, a[2], &mut self.core);
                 r
             }
@@ -450,7 +486,15 @@ impl<C: ProcessCore> Linux<C> {
             }
             nr::TIMERFD_SETTIME => Err(ENOSYS), // wired once File gains downcast; libcuda's use is optional
             nr::MMAP => self.sys_mmap(a[0], a[1], a[2], a[3], a[4] as i64, a[5]),
-            nr::MUNMAP => self.core.unmap(a[0], a[1]).map(|_| 0),
+            nr::MUNMAP => {
+                self.core.unmap(a[0], a[1])?;
+                // Release device plans whose mapping starts inside the range.
+                let gone: Vec<u64> = self.device_maps.range(a[0]..a[0].saturating_add(a[1])).map(|(&k, _)| k).collect();
+                for k in gone {
+                    self.device_maps.remove(&k);
+                }
+                Ok(0)
+            }
             nr::MPROTECT => self.core.protect(a[0], a[1], a[2] as u32).map(|_| 0),
             nr::MREMAP => Err(ENOMEM), // glibc realloc falls back to malloc+copy
             nr::MADVISE | nr::MLOCK | nr::MUNLOCK | nr::MSYNC | nr::MEMBARRIER => Ok(0),
@@ -817,11 +861,15 @@ mod tests {
         let mut l = linux();
         let p = cstr(&mut l, 0x10000, "/dev/nvidia0");
         let fd = l.syscall(nr::OPEN, [p, 2, 0, 0, 0, 0]);
-        let at = l.syscall(nr::MMAP, [0, 0x1000, 3, MAP_SHARED, fd as u64, 0x5000]);
+        let at = l.syscall(nr::MMAP, [0, 0x2000, 3, MAP_SHARED, fd as u64, 0]) as u64;
         assert!(at > 0);
-        let (_, len, pr, b) = *l.core.maps.last().unwrap();
-        assert_eq!((len, pr), (0x1000, 3));
-        assert_eq!(b, Backing::Physical { phys: 0xf000_5000, cache: Cache::WriteCombined });
+        let n = l.core.maps.len();
+        assert_eq!(l.core.maps[n - 3].3, Backing::Anonymous); // reservation
+        assert_eq!(l.core.maps[n - 2], (at, 0x1000, 3, Backing::Physical { phys: 0xf000_0000, cache: Cache::WriteCombined }));
+        assert_eq!(l.core.maps[n - 1], (at + 0x1000, 0x1000, 3, Backing::Physical { phys: 0xe000_0000, cache: Cache::WriteCombined }));
+        assert_eq!(l.device_maps.len(), 1);
+        assert_eq!(l.syscall(nr::MUNMAP, [at, 0x2000, 0, 0, 0, 0]), 0);
+        assert!(l.device_maps.is_empty());
         let anon = l.syscall(nr::MMAP, [0, 100, 3, MAP_PRIVATE | MAP_ANONYMOUS, u64::MAX, 0]);
         assert!(anon > 0);
         assert_eq!(l.core.maps.last().unwrap().1, 4096);

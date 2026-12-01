@@ -18,6 +18,8 @@ pub mod elf;
 pub mod errno;
 pub mod fd;
 pub mod nvdev;
+#[cfg(feature = "nvidia")]
+pub mod nvglue;
 pub mod sysno;
 pub mod uvm;
 pub mod syscall;

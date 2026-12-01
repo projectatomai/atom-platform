@@ -11,5 +11,8 @@ path = "src/lib.rs"
 [features]
 default = []
 std = []
+# Bind /dev/nvidia* to the ported RM core (the kernel enables this).
+nvidia = ["dep:nvidia-glue"]
 
 [dependencies]
+nvidia-glue = { path = "../nvidia-glue", optional = true }

@@ -96,6 +96,11 @@ impl FdTable {
         }
     }
 
+    /// Every open descriptor with its file.
+    pub fn iter(&self) -> impl Iterator<Item = (i32, &Handle)> {
+        self.slots.iter().enumerate().filter_map(|(i, s)| s.as_ref().map(|s| (i as i32, &s.file)))
+    }
+
     pub fn open_count(&self) -> usize {
         self.slots.iter().filter(|s| s.is_some()).count()
     }
