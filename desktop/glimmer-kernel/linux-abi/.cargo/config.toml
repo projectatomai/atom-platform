@@ -1,0 +1,3 @@
+# Host-side unit tests. The kernel links this crate as no_std.
+[build]
+target = "x86_64-unknown-linux-gnu"

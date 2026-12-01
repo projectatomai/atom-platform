@@ -1,0 +1,15 @@
+[package]
+name = "linux-abi"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Linux x86-64 personality for Glimmer: ELF loading, syscalls and /dev/nvidia* so stock glibc and NVIDIA's CUDA userspace can run."
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+default = []
+std = []
+
+[dependencies]
