@@ -1,6 +1,8 @@
 //! Shared test helpers.
 #![allow(dead_code)]
 
+pub mod fake;
+
 use std::collections::HashMap;
 
 /// `tests/data/rm-abi.txt`: sizes, offsets, constants and bit fields printed by
