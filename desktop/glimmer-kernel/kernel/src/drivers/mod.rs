@@ -3,6 +3,7 @@
 //! Drivers use `crate::kapi` and `crate::pci` only (the storage, USB,
 //! network and update drivers through `hal`).
 
+pub mod bootlog;
 pub mod hal;
 pub mod input;
 pub mod net;
@@ -29,10 +30,15 @@ fn status(lines: impl IntoIterator<Item = String>) {
 pub fn init(info: &'static BootInfo, devices: &[Device]) {
     status([smp::init(info.rsdp)]);
     smp::self_test();
-    status([nvidia::init(info, devices)]);
-    status([update::init(info)]);
+    // USB and storage first: the boot log reaches the boot stick before
+    // the riskier drivers (NVIDIA) start.
     status(usb::init(devices));
     status(storage::init(devices));
+    status(usb::msc::mount_pending());
+    status([bootlog::init()]);
+    status([nvidia::init(info, devices)]);
+    bootlog::save();
+    status([update::init(info)]);
     status(net::init(devices));
     // Armed last: from here on the polling loop must keep it fed.
     status([watchdog::init(devices, 40)]);
@@ -44,5 +50,6 @@ pub fn poll() {
     watchdog::pet();
     update::poll();
     usb::poll();
+    usb::msc::poll_mount();
     net::poll();
 }

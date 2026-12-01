@@ -8,6 +8,7 @@
 pub mod hid;
 pub mod hub;
 pub mod keymap;
+pub mod msc;
 pub mod xhci;
 
 use crate::drivers::hal::{self, PciDevice};
@@ -46,6 +47,18 @@ fn with_controllers<R>(f: impl FnOnce(&mut Vec<Xhci>) -> R) -> Option<R> {
     Some(r)
 }
 
+/// Like `with_controllers`, but waits for the lock (block I/O from the
+/// storage layer). Never call it while already inside the USB lock.
+pub fn with_controllers_wait<R>(f: impl FnOnce(&mut Vec<Xhci>) -> R) -> R {
+    let mut f = Some(f);
+    loop {
+        if let Some(r) = with_controllers(|l| (f.take().unwrap())(l)) {
+            return r;
+        }
+        core::hint::spin_loop();
+    }
+}
+
 pub fn speed_name(s: u8) -> &'static str {
     match s {
         1 => "full-speed",
@@ -68,6 +81,9 @@ fn role_name(d: &Device) -> String {
         })
         .collect();
     v.dedup();
+    if !d.bulk.is_empty() {
+        v.push("storage");
+    }
     if v.is_empty() { String::from("no driver") } else { v.join(" + ") }
 }
 
@@ -89,7 +105,10 @@ pub fn init(devices: &[PciDevice]) -> Vec<String> {
             _ => continue,
         }
         let mut hc = match Xhci::new(*d) {
-            Ok(hc) => hc,
+            Ok(mut hc) => {
+                hc.index = with_controllers_wait(|l| l.len());
+                hc
+            }
             Err(e) => {
                 log!("usb: {} xHCI: {}", at, e);
                 lines.push(format!("USB controller {}: {}", at, e));
@@ -208,6 +227,7 @@ pub fn remove_tree(hc: &mut Xhci, slot: u8) {
 }
 
 fn remove_slot(hc: &mut Xhci, slot: u8) {
+    msc::detach(hc.index, slot);
     hc.disable_slot(slot);
     hc.xfers.retain(|e| e.slot != slot);
     if let Some(i) = hc.dev_index(slot) {
@@ -218,6 +238,9 @@ fn remove_slot(hc: &mut Xhci, slot: u8) {
         for e in d.eps {
             hal::dma_free(e.ring.dma);
             hal::dma_free(e.buf);
+        }
+        for e in d.bulk {
+            hal::dma_free(e.ring.dma);
         }
     }
 }
@@ -257,6 +280,7 @@ pub fn enumerate(hc: &mut Xhci, loc: Loc) -> Option<u8> {
         class: (0, 0, 0),
         name: String::new(),
         eps: Vec::new(),
+        bulk: Vec::new(),
         max_dci: 1,
         hub: None,
         hub_usb3: false,
@@ -418,12 +442,19 @@ fn setup_device(hc: &mut Xhci, slot: u8) -> Result<(), String> {
             prev: [0; 8],
         });
     }
+    let msc_spec = if specs.is_empty() { msc::parse(&cfg) } else { None };
+    let mut bulk = Vec::new();
+    if let Some((_, (ain, mps_in, b_in), (aout, mps_out, b_out))) = msc_spec {
+        bulk.push(xhci::BulkEp { dci: (ain & 0xf) * 2 + 1, ring: Ring::new(hc.page()), mps: mps_in, burst: b_in, dir_in: true });
+        bulk.push(xhci::BulkEp { dci: (aout & 0xf) * 2, ring: Ring::new(hc.page()), mps: mps_out, burst: b_out, dir_in: false });
+    }
     {
         let d = hc.dev(slot).unwrap();
-        d.max_dci = eps.iter().map(|e| e.dci).max().unwrap_or(1);
+        d.max_dci = eps.iter().map(|e| e.dci).chain(bulk.iter().map(|e| e.dci)).max().unwrap_or(1);
         d.eps = eps;
+        d.bulk = bulk;
     }
-    if !specs.is_empty() {
+    if !specs.is_empty() || msc_spec.is_some() {
         hc.configure_endpoints(slot).map_err(|c| format!("Configure Endpoint failed (code {})", c))?;
     }
     hc.control(slot, 0x00, 9, cfg_value as u16, 0, 0, &[]).map_err(|c| format!("SET_CONFIGURATION failed (code {})", c))?;
@@ -433,6 +464,12 @@ fn setup_device(hc: &mut Xhci, slot: u8) -> Result<(), String> {
         "usb: port {} slot {}: {:04x}:{:04x} class {:02x}/{:02x}/{:02x} {} \"{}\" -> {}",
         d.path, slot, d.vid, d.pid, d.class.0, d.class.1, d.class.2, speed_name(d.speed), d.name, role_name(d)
     );
+    if let Some((iface, (ain, ..), (aout, ..))) = msc_spec {
+        let idx = hc.index;
+        if let Err(e) = msc::attach(hc, idx, slot, iface, ain, aout) {
+            log!("usb-storage: port {}: {}", hc.dev(slot).map(|d| d.path.clone()).unwrap_or_default(), e);
+        }
+    }
     let is_hub = specs.iter().any(|s| s.role == Role::Hub);
     for s in &specs {
         match s.role {

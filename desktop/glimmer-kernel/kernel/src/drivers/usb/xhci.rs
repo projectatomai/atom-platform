@@ -130,6 +130,15 @@ pub struct IntEp {
     pub prev: [u8; 8],
 }
 
+/// A bulk endpoint (mass storage), driven synchronously by `bulk()`.
+pub struct BulkEp {
+    pub dci: u8,
+    pub ring: Ring,
+    pub mps: u16,
+    pub burst: u8,
+    pub dir_in: bool,
+}
+
 /// One USB device the controller has a slot for.
 pub struct Device {
     pub slot: u8,
@@ -151,6 +160,7 @@ pub struct Device {
     pub class: (u8, u8, u8),
     pub name: alloc::string::String,
     pub eps: Vec<IntEp>,
+    pub bulk: Vec<BulkEp>,
     pub max_dci: u8,
     /// Hub fields for the slot context: (ports, TT think time, multi-TT).
     pub hub: Option<(u8, u8, bool)>,
@@ -183,6 +193,8 @@ pub struct Xhci {
     pub devs: Vec<Device>,
     warned_high: bool,
     pub halted_logged: bool,
+    /// Position in the controller list (mass storage finds us by it).
+    pub index: usize,
 }
 
 unsafe impl Send for Xhci {}
@@ -347,6 +359,7 @@ impl Xhci {
             devs: Vec::new(),
             warned_high: false,
             halted_logged: false,
+            index: 0,
         };
         for &(off, id) in &caps {
             if id != 2 {
@@ -575,10 +588,62 @@ impl Xhci {
                 e.add(4).write_volatile(ep.mps.min(1024) as u32 | (esit & 0xffff) << 16);
             }
         }
+        for ep in &d.bulk {
+            add |= 1 << ep.dci;
+            let e = self.ctx(&d.in_ctx, 1 + ep.dci as usize);
+            let deq = ep.ring.deq_ptr();
+            let ty = if ep.dir_in { 6 } else { 2 };
+            unsafe {
+                e.write_volatile(0);
+                e.add(1).write_volatile(3 << 1 | ty << 3 | (ep.burst as u32) << 8 | (ep.mps as u32) << 16);
+                e.add(2).write_volatile(deq as u32);
+                e.add(3).write_volatile((deq >> 32) as u32);
+                e.add(4).write_volatile(3072);
+            }
+        }
         unsafe { self.ctx(&d.in_ctx, 0).add(1).write_volatile(add) };
         self.fill_slot(d, d.max_dci.max(1));
         let p = d.in_ctx.phys;
         self.command(p, 0, CMD_CONFIGURE_EP << 10 | (slot as u32) << 24).map(|_| ())
+    }
+
+    /// One bulk transfer of up to 64 KiB at `phys` (which must not cross a
+    /// 64 KiB boundary) on endpoint `dci`. Returns the bytes moved, or the
+    /// completion code (the endpoint is recovered on error).
+    pub fn bulk(&mut self, slot: u8, dci: u8, phys: u64, len: u32, timeout_ms: u64) -> Result<usize, u8> {
+        let i = self.dev_index(slot).ok_or(0u8)?;
+        let ep = self.devs[i].bulk.iter_mut().find(|e| e.dci == dci).ok_or(0u8)?;
+        let ptr = ep.ring.push(phys, len, TRB_NORMAL << 10 | C_IOC | C_ISP);
+        self.doorbell(slot, dci);
+        let end = hal::now_ms() + timeout_ms;
+        let mut got: Option<usize> = None;
+        loop {
+            self.handle_events();
+            while let Some(k) = self.xfers.iter().position(|e| e.slot == slot && e.dci == dci) {
+                let e = self.xfers.remove(k).unwrap();
+                match e.code {
+                    CC_SUCCESS | CC_SHORT => {
+                        let n = (len as usize).saturating_sub(e.residual as usize);
+                        if e.ptr == ptr {
+                            return Ok(n);
+                        }
+                        got = Some(n);
+                    }
+                    c => {
+                        self.recover_ep(slot, dci);
+                        return Err(c);
+                    }
+                }
+            }
+            if let Some(n) = got {
+                return Ok(n);
+            }
+            if hal::now_ms() > end {
+                self.recover_ep(slot, dci);
+                return Err(CC_TIMEOUT);
+            }
+            core::hint::spin_loop();
+        }
     }
 
     /// Update only the slot context (hub fields) with Configure Endpoint.
@@ -604,7 +669,7 @@ impl Xhci {
         if dci == 1 {
             return Some(d.ep0.deq_ptr());
         }
-        d.eps.iter().find(|e| e.dci == dci).map(|e| e.ring.deq_ptr())
+        d.eps.iter().find(|e| e.dci == dci).map(|e| e.ring.deq_ptr()).or_else(|| d.bulk.iter().find(|e| e.dci == dci).map(|e| e.ring.deq_ptr()))
     }
 
     /// Bring a halted (stall, error) or stuck endpoint back: Reset Endpoint

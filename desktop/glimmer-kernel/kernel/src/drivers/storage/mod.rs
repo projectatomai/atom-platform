@@ -320,11 +320,15 @@ pub fn disks() -> Vec<DiskInfo> {
 
 /// Split `vol:/rest` (default volume: the ESP) and run `f` on the volume.
 fn with_volume<R>(path: &str, f: impl FnOnce(&Volume, &str) -> Result<R, Error>) -> Result<R, Error> {
-    let s = state()?;
     let (name, rest) = match path.find(':') {
         Some(i) if !path[..i].contains(['/', '\\']) => (&path[..i], &path[i + 1..]),
         _ => ("esp", path),
     };
+    let removable = REMOVABLE.lock().iter().find(|v| v.names.iter().any(|n| n.eq_ignore_ascii_case(name))).cloned();
+    if let Some(v) = removable {
+        return f(&v, rest);
+    }
+    let s = state()?;
     let v = s.volumes.iter().find(|v| v.names.iter().any(|n| n.eq_ignore_ascii_case(name))).ok_or(Error::NotFound)?;
     f(v, rest)
 }
@@ -570,4 +574,93 @@ pub fn shutdown() {
         }
         crate::log!("storage: {} NVMe controller(s) shut down", s.ctrls.len());
     }
+}
+
+// ------------------------------------------------------------ removable disks
+
+/// Volumes on removable disks (USB sticks), added after boot.
+static REMOVABLE: Spin<Vec<Arc<Volume>>> = Spin::new(Vec::new());
+static N_USB: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// Partitions of a removable disk: GPT, else MBR, else a FAT filesystem on
+/// the whole disk ("superfloppy"). (first LBA, blocks, label, index).
+fn removable_parts(dev: &dyn BlockDevice, name: &str) -> Vec<(u64, u64, String, u32)> {
+    if let Ok(Some(t)) = gpt::parse(dev, name) {
+        return t.entries.iter().map(|e| (e.first, e.last - e.first + 1, e.name.clone(), e.index)).collect();
+    }
+    let mut s0 = vec![0u8; dev.block_size()];
+    if dev.read_blocks(0, &mut s0).is_err() || s0[510] != 0x55 || s0[511] != 0xaa {
+        return Vec::new();
+    }
+    // A FAT boot sector at LBA 0 means no partition table at all.
+    if &s0[82..87] == b"FAT32" || &s0[54..59] == b"FAT16" || &s0[54..59] == b"FAT12" {
+        return vec![(0, dev.num_blocks(), String::new(), 0)];
+    }
+    let mut v = Vec::new();
+    for i in 0..4 {
+        let e = &s0[446 + i * 16..462 + i * 16];
+        let ty = e[4];
+        let start = u32::from_le_bytes([e[8], e[9], e[10], e[11]]) as u64;
+        let n = u32::from_le_bytes([e[12], e[13], e[14], e[15]]) as u64;
+        if ty != 0 && n > 0 && start + n <= dev.num_blocks() {
+            v.push((start, n, format!("MBR type {:#04x}", ty), i as u32 + 1));
+        }
+    }
+    v
+}
+
+/// Add a USB stick (or other removable disk). FAT volumes on it are
+/// writable only under `\EFI\GLIMMER\` (the same gate as the internal
+/// ESP); everything else is read-only. Volumes are named `usb`, `usb1`, ...
+pub fn add_removable(raw: Arc<dyn RawDevice>, label: &str, block_size: usize, blocks: u64) -> Vec<String> {
+    let disk = raw.name();
+    let mut lines = Vec::new();
+    let parts = removable_parts(&*raw, &disk);
+    if parts.is_empty() {
+        log!("storage: {}: \"{}\": no partitions or filesystem found", disk, label);
+    }
+    for (first, n, plabel, index) in parts {
+        let pname = if index == 0 { disk.clone() } else { format!("{}p{}", disk, index) };
+        let probe = Partition::new(raw.clone(), first, n, pname.clone(), WritePolicy::ReadOnly("probing"));
+        let is_fat = fat::Fat::mount(Arc::new(probe) as Arc<dyn BlockDevice>).is_ok();
+        if !is_fat {
+            log!("storage: {}: {} ({}) is not FAT32; ignored", disk, pname, plabel);
+            continue;
+        }
+        let p = Arc::new(Partition::new_esp(raw.clone(), first, n, pname.clone()));
+        let fs = match fat::Fat::mount(p.clone() as Arc<dyn BlockDevice>) {
+            Ok(f) => f,
+            Err(e) => {
+                log!("storage: {}: mount failed: {}", pname, e);
+                continue;
+            }
+        };
+        let k = N_USB.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        let vname = if k == 0 { String::from("usb") } else { format!("usb{}", k) };
+        log!(
+            "storage: {} \"{}\": {} = {}:, FAT32 label \"{}\", {}, {}",
+            disk, label, pname, vname, fs.g.label, size_text(n * block_size as u64), p.policy_name()
+        );
+        lines.push(format!("USB disk {}: {} ({}), {}", vname, label, size_text(blocks * block_size as u64), p.policy_name()));
+        REMOVABLE.lock().push(Arc::new(Volume { names: vec![vname, pname], part: p, is_esp: true, fs: Fs::Fat(fs) }));
+    }
+    lines
+}
+
+/// The removable volume Glimmer most likely booted from: has
+/// `\EFI\BOOT\BOOTX64.EFI`, preferring one that also has `\glimmer`.
+pub fn boot_stick() -> Option<String> {
+    let vols: Vec<Arc<Volume>> = REMOVABLE.lock().clone();
+    let mut fallback = None;
+    for v in vols {
+        let Fs::Fat(f) = &v.fs else { continue };
+        if f.open("/EFI/BOOT/BOOTX64.EFI").is_err() {
+            continue;
+        }
+        if f.list("/glimmer").is_ok() {
+            return Some(v.names[0].clone());
+        }
+        fallback.get_or_insert(v.names[0].clone());
+    }
+    fallback
 }
