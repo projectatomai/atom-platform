@@ -30,6 +30,7 @@ fn start(_: usize) {
         Ok(()) => crate::log!("nvidia: RM core initialized in {} ms", (time::now_ns() - t0) / 1_000_000),
         Err(e) => {
             crate::log!("nvidia: resource manager failed to start: {:?}", e);
+            status(alloc::format!("NVIDIA: resource manager failed: {:?}", e));
             return;
         }
     }
@@ -43,8 +44,19 @@ fn start(_: usize) {
         gpus.len(),
         (time::now_ns() - t1) / 1_000_000
     );
+    if started < gpus.len() {
+        status(alloc::format!("NVIDIA: GPU start failed ({} of {})", started, gpus.len()));
+    } else if started > 0 {
+        status(alloc::format!("NVIDIA: {} GPU(s) started", started));
+    }
     let missing = nvidia_glue::log::unimplemented_called();
     if !missing.is_empty() {
         crate::log!("nvidia: placeholders called during RM init: {:?}", missing);
     }
+}
+
+/// A line for the boot screen and log view (`drivers::STATUS`); lines that
+/// start with "NVIDIA" and say "fail" open the on-screen log.
+fn status(line: alloc::string::String) {
+    super::super::STATUS.lock().push(line);
 }
