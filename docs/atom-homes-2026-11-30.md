@@ -10,6 +10,14 @@ ATOM Homes is a for-profit house company that prints low-cost homes. Every Proje
 
 Low-cost printed homes, designed as one system: accessible, repairable and all-electric, with efficient heating, cooling and ventilation, solar roofing, efficient appliances, and plumbing that can be serviced without tearing the house apart. See the integrated open homes research on projectatom.ai/open-designs.
 
+## Buying a house
+
+ATOM Homes sells its own houses directly, priced and paid in Bitcoin.
+
+- **Bitcoin only:** the purchase price, down payment and mortgage payments are all in Bitcoin.
+- **Our own mortgage:** ATOM Homes finances the houses it sells. Buyers can get a mortgage from us instead of a bank, with payments made in Bitcoin.
+- Mortgage terms (down payment, rate, length, what happens if the Bitcoin price moves, and default and foreclosure rules) are to be decided and must be shown clearly before anyone signs.
+
 ## Add-ons when you buy a house
 
 Buyers can add services at purchase, and keep or drop them later:
@@ -21,4 +29,4 @@ Both are optional. Buying a house never requires a service plan.
 
 ## To validate before any offer
 
-Printing method, materials and code approval in each market; land, permitting and utility connection; real build cost and sale price; warranty; licensing, insurance and background checks for cleaners and maintenance staff; service areas, scheduling and pricing for both add-ons; employment versus contractor status; and local tax registration.
+Mortgage lending licenses, consumer-lending and disclosure rules, and how a Bitcoin-denominated mortgage and title transfer are handled in each market; custody and treasury for Bitcoin received; capital to fund the mortgages; Printing method, materials and code approval in each market; land, permitting and utility connection; real build cost and sale price; warranty; licensing, insurance and background checks for cleaners and maintenance staff; service areas, scheduling and pricing for both add-ons; employment versus contractor status; and local tax registration.
