@@ -6,8 +6,12 @@
 //!
 //! Environment:
 //!   GPU_INDEX=n          card index from NV_ESC_CARD_INFO (default 0)
-//!   RM_RELAXED_VERSION=1 accept a driver other than 620.70.06 with the same major
-//!                        version (the ABI was only verified against 620.70.06)
+//!   RM_RELAXED_VERSION=1 accept a driver that is not exactly 620.70.06 or 595.91.07
+//!                        but has the same major version as one of them (that
+//!                        release's ABI is then used; only the exact releases were verified)
+//!
+//! The RM ABI (620.70.06 or 595.91.07, Gojira's Ubuntu driver) is chosen at run
+//! time from the version string the driver reports.
 //!
 //! Exit code 0 only if both kernels produce correct results.
 
@@ -47,7 +51,11 @@ fn run() -> gpu_compute::Result<()> {
 
     let t0 = Instant::now();
     let rm = open_rm(policy)?;
-    println!("RM driver version: {}", gpu_compute::backend::RmBackend::driver_version(&rm));
+    println!(
+        "RM driver version: {} (using the {:?} ABI)",
+        gpu_compute::backend::RmBackend::driver_version(&rm),
+        gpu_compute::backend::RmBackend::abi(&rm)
+    );
     let mut gpu = Gpu::open(rm, OpenOptions { index, ..Default::default() })?;
     let i = &gpu.info;
     println!(

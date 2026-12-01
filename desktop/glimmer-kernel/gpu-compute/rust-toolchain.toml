@@ -1,2 +1,4 @@
 [toolchain]
 channel = "stable"
+# musl: fully static examples/vecadd_linux for minimal systems (see README).
+targets = ["x86_64-unknown-linux-musl"]

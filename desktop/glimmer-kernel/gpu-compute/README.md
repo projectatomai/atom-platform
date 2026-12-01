@@ -13,7 +13,7 @@ each other. They do not prove the hardware accepts them.
 
 | Path | What |
 |---|---|
-| `src/rm/` | RM ABI for open-gpu-kernel-modules **620.70.06**: escape numbers, NVOS00/02/21/33/34/46/47/54/55/64, allocation parameter structs, class ids, controls, flags, host/compute/copy methods, status codes. `#[repr(C)]` with the C names, plus compile-time size asserts. |
+| `src/rm/` | RM ABI for open-gpu-kernel-modules **620.70.06**, plus `rm/v595.rs` with the few structs that differ in **595.91.07** (Gojira's Ubuntu driver) and `rm::Abi` to pick between them at run time. Contents: escape numbers, NVOS00/02/21/33/34/46/47/54/55/64, allocation parameter structs, class ids, controls, flags, host/compute/copy methods, status codes. `#[repr(C)]` with the C names, plus compile-time size asserts. |
 | `src/backend.rs` | `Escape` transport trait, `RmBackend` object API, and `RmClient<E: Escape>`, which holds the escape encoding all backends share. |
 | `src/backend_linux.rs` | `linux` feature: `/dev/nvidiactl` and `/dev/nvidiaN`, `ioctl`, `mmap`. |
 | `src/gpu/` | Device open, VA space, memory, TSG, GPFIFO channels (compute + copy), USERD and doorbell, pushbuffers, semaphore fences, QMD V03_00, `launch`. |
@@ -93,7 +93,8 @@ Test files:
 - `tests/abi.rs`: every size, offset, constant and bit field in `tests/data/rm-abi.txt`
   (480 entries, printed by gcc from the 620.70.06 headers and open-gpu-doc's
   `clc6c0qmd.h`) matches the Rust definitions. A coverage check makes sure no entry is
-  skipped.
+  skipped. The same check runs against `tests/data/rm-abi-595.91.07.txt` (479 entries from
+  the 595.91.07 headers) with the 595 ABI's structs.
 - `tests/pushbuf.rs`: method headers, GP entries, semaphore, copy and launch words. Decoded
   with the header bit positions and compared with tinygrad's literal formulas.
 - `tests/qmd.rs`: `build_qmd` decoded independently, field by field. Setting any QMD field
@@ -109,58 +110,76 @@ Test files:
     a CPU reference of the kernel whose SASS sits at the QMD program address.
   - Covered: open and teardown, version refusal, chunked upload/download, vecadd and SGEMM
     results, and more than 1024 submissions wrapping the GPFIFO ring.
+  - Every end-to-end test runs twice: once with the fake RM reporting 620.70.06 and once
+    with 595.91.07. The fake checks parameter sizes and decodes the channel parameters with
+    that release's golden table, not the crate's structs. A test also confirms that a
+    mismatched pair (595 structs sent to a 620-shaped RM) is refused.
   - Two deliberate mutations were caught: an off-by-one GP entry length and a wrong grid width.
 
 Rebuild kernels with `kernels/build.sh` (downloads the ptxas wheel into `kernels/.ptxas/`,
-which git ignores). Regenerate the golden ABI with
-`tools/abi-probe/regen.sh` (`NV_RELEASE=<tag>` for another release).
+which git ignores). Regenerate the golden tables with `tools/abi-probe/regen.sh`
+(620.70.06) and `NV_RELEASE=595.91.07 tools/abi-probe/regen.sh`.
 
 ## Running on Gojira
 
-**Read this first: Gojira's Ubuntu install loads NVIDIA 595.91.07 (Canonical-signed), not
-620.70.06.** The ABI here is for 620.70.06. `RmClient::open` refuses other versions, and
-`RM_RELAXED_VERSION=1` only accepts the same major version. This is not just a version-string
-check. `tests/data/rm-abi-595.91.07.txt` comes from the same probe run against the 595.91.07
-headers, and the structs we use differ:
+Gojira's Ubuntu install loads NVIDIA **595.91.07** (Canonical-signed), so the modules do
+not need to change. `RmClient::open` asks the driver for its version
+(`NV_ESC_CHECK_VERSION_STR` query) and picks the ABI from it:
 
-- `NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS`: 32 bytes in 620, 20 in 595 (no `internalFlags`).
-- `NV_CTXSHARE_ALLOCATION_PARAMETERS`: 16 bytes in 620, 12 in 595.
-- `NV_CHANNEL_ALLOC_PARAMS`: 376 bytes in 620, 368 in 595. `hUserdMemory` and everything
-  after it move.
-- The `NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS` bit fields differ.
+- an exact 620.70.06 or 595.91.07 gets the strict check and that release's structs;
+- `RM_RELAXED_VERSION=1` (`VersionPolicy::SameMajor`) accepts another release with the same
+  major version, using the ABI of the supported release with that major (unverified);
+- anything else is refused.
 
-So the first hardware run needs one of these:
+Only these structs differ between the two releases (`src/rm/v595.rs`; checked against
+`tests/data/rm-abi-595.91.07.txt`):
 
-1. **The 620.70.06 open kernel modules loaded on Gojira.** Under Secure Boot this needs
-   the modules signed with an enrolled MOK, or Secure Boot off for the test.
-2. **A 595.91.07 ABI variant.** Point the probe at that tag, add the variant structs
-   behind a feature or a runtime switch, and make `RM_VERSION` follow it. This is a small
-   change but it is not done.
+- `NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS`: 32 bytes in 620, 20 in 595 (no `reserved`,
+  `reserved2`, `internalFlags`).
+- `NV_CTXSHARE_ALLOCATION_PARAMETERS`: 16 bytes in 620, 12 in 595 (no trailing `reserved`).
+- `NV_CHANNEL_ALLOC_PARAMS`: 376 bytes in 620, 368 in 595 (no `hHandleVASpace`, so
+  `hUserdMemory` and everything after it move).
+- The `NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS` bit fields start one bit lower (not used by
+  the gpu layer).
 
-Then:
+The version string is the same one `/proc/driver/nvidia/version` shows. The crate reads it
+through the escape, which also works in our kernel, where there is no procfs.
+
+Build a fully static binary (musl, static-pie, no shared libraries) on any x86_64 Linux and
+copy it over:
 
 ```
 cd desktop/glimmer-kernel/gpu-compute
-cargo run --release --features linux --example vecadd_linux
-# GPU_INDEX=n to pick a card; the user needs rw on /dev/nvidiactl and /dev/nvidia0
+rustup target add x86_64-unknown-linux-musl     # rust-toolchain.toml also lists it
+cargo build --release --features linux --example vecadd_linux --target x86_64-unknown-linux-musl
+# -> target/x86_64-unknown-linux-musl/release/examples/vecadd_linux  (about 720 KB, "statically linked")
 ```
 
-The example opens the GPU, prints what the RM reports, and checks vecadd (n = 2^20,
-exact) and SGEMM (512x384x300, alpha 1.5, beta 0.25, max error 1e-3) against the CPU. It
-exits 0 only if both are correct.
+Or run it in place with `cargo run --release --features linux --example vecadd_linux`.
+`GPU_INDEX=n` picks a card. The user needs read/write access to `/dev/nvidiactl` and
+`/dev/nvidia0`, and the nvidia module must be loaded. nvidia-uvm is not needed.
+
+The example opens the GPU, prints the driver version, the ABI it chose and what the RM
+reports. It then checks vecadd (n = 2^20, exact) and SGEMM (512x384x300, alpha 1.5,
+beta 0.25, max error 1e-3) against the CPU, and exits 0 only if both are correct. On a
+machine without the driver it prints `FAILED: open /dev/nvidia*: OS error 2` (checked
+here with the static binary).
 
 ## Proven and unproven
 
 Proven on the host:
-- Struct layouts, constants and bit fields equal the 620.70.06 headers, as compiled by gcc.
+- Struct layouts, constants and bit fields equal the 620.70.06 headers and, for the 595
+  ABI, the 595.91.07 headers, as compiled by gcc.
 - Pushbuffer, GPFIFO, semaphore, copy, launch and QMD encodings decode correctly with
   NVIDIA's field positions and match tinygrad's literals.
 - Both cubins parse, and the parsed facts match `readelf`.
-- The gpu layer's whole sequence is self-consistent against a fake RM and a software GPU.
+- The gpu layer's whole sequence is self-consistent against a fake RM and a software GPU,
+  under both ABIs.
 - The library builds `no_std` (x86_64-unknown-uefi).
 
 Unproven (needs Gojira; listed roughly in the order a first run would hit them):
-- Everything on real hardware. No escape from this crate has reached a real RM.
+- Everything on real hardware. No escape from this crate has reached a real RM, and neither
+  ABI has been accepted by a real driver yet.
 - The RM-owned VA space with `NV01_MEMORY_VIRTUAL` as the non-fixed `hDma` (the no-UVM path).
 - Mapping memory for the CPU. The rules come from reading `nv-mmap.c`, not from a run:
   sysmem goes through a fresh `/dev/nvidiactl`, and vidmem/usermode through a fresh
@@ -175,6 +194,6 @@ Unproven (needs Gojira; listed roughly in the order a first run would hit them):
 - Error reporting: there is no error-notifier decoding, and no MMU fault or SM exception
   reporting. A bad launch shows up as a fence timeout (`Error::Timeout`).
 
-Known gaps: the 595.91.07 ABI (above); memory is not reclaimed apart from explicit `free`;
+Known gaps: only the two exact releases are verified; memory is not reclaimed apart from explicit `free`;
 the pushbuffer reclaim drains everything at once; no events or interrupts (fences are
 polled); one TSG with one compute and one copy channel; no multi-GPU.
