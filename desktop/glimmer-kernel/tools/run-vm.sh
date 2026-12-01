@@ -8,8 +8,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 out="$(mkdir -p "$1" && cd "$1" && pwd)"
 mode="${2:-plain}"
 secs="${SECS:-25}"
-cargo build --release --manifest-path "$here/Cargo.toml" >&2
-efi="$here/target/x86_64-unknown-uefi/release/glimmer-kernel.efi"
+efi="$("$here/tools/build.sh")"
 rm -rf "$out/esp" && mkdir -p "$out/esp/EFI/BOOT"
 if [ "$mode" = unsigned-secure ]; then
   cp "$efi" "$out/esp/EFI/BOOT/BOOTX64.EFI"

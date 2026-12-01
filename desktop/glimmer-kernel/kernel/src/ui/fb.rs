@@ -11,9 +11,9 @@ pub struct Font {
     glyphs: [u32; 95], // offset of each glyph record
 }
 
-static BODY: &[u8] = include_bytes!("../fonts/body.bin");
-static BOLD: &[u8] = include_bytes!("../fonts/bold.bin");
-static TITLE: &[u8] = include_bytes!("../fonts/title.bin");
+static BODY: &[u8] = include_bytes!("fonts/body.bin");
+static BOLD: &[u8] = include_bytes!("fonts/bold.bin");
+static TITLE: &[u8] = include_bytes!("fonts/title.bin");
 
 fn u16_at(d: &[u8], o: usize) -> u16 {
     u16::from_le_bytes([d[o], d[o + 1]])

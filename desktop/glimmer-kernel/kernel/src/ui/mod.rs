@@ -1,6 +1,8 @@
 //! The first Glimmer screen drawn by our own kernel.
 
-use crate::fb::{Fb, Font, rgb};
+pub mod fb;
+
+use fb::{Fb, Font, rgb};
 use alloc::string::String;
 use alloc::vec::Vec;
 

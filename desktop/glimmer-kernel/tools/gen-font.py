@@ -8,7 +8,7 @@ relative to the baseline), then w*h alpha bytes.
 import struct, sys
 from PIL import Image, ImageDraw, ImageFont
 
-OUT = sys.argv[1] if len(sys.argv) > 1 else "fonts"
+OUT = sys.argv[1] if len(sys.argv) > 1 else "kernel/src/ui/fonts"
 SETS = [
     ("body", "/usr/share/fonts/opentype/inter/Inter-Regular.otf", 20),
     ("bold", "/usr/share/fonts/opentype/inter/Inter-SemiBold.otf", 20),

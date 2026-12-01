@@ -4,30 +4,59 @@ Glimmer's own operating system kernel, written in Rust from scratch. No Linux, n
 
 The Linux-based Glimmer in [`../linux-lab`](../linux-lab) stays installed on Gojira as the fallback until this kernel boots on Gojira and drives the RTX 4090.
 
-## What works today (VM-tested, 2026-12-01)
+## Layout and who owns what
 
-`tools/run-vm.sh OUT [secure|unsigned-secure]` builds the kernel and boots it in QEMU (q35) with OVMF UEFI firmware, saving `OUT/serial.log` and `OUT/screen.png`.
+| Path | What | Owner thread |
+|---|---|---|
+| `boot-abi/` | `BootInfo`: the loader → kernel hand-off (versioned) | Kernel core (lead) |
+| `loader/` | Signed UEFI loader (`BOOTX64.EFI`) that carries the kernel ELF inside it | Kernel core (lead) |
+| `kernel/src/main.rs`, `arch/`, `kapi/`, `acpi.rs`, `pci.rs` | Boot sequence, CPU, memory, interrupts, time, PCI | Kernel core (lead) |
+| `kernel/src/drivers/<name>/` | NVMe, filesystem, xHCI/USB HID, Ethernet, TCP/IP, A/B updates, SMP bring-up | Hardware drivers |
+| `kernel/src/drivers/nvidia/` | NVIDIA open driver port (`os_*`/`nv_*` layer, RM core link, GSP) | NVIDIA port |
+| `kernel/src/ui/` | Glimmer interface on the framebuffer, later the GPU | Native interface |
+| `linux-abi/` (crate) | Linux program loader and system calls for CUDA's closed libraries | CUDA |
+
+Rules: change only your own paths; ask the lead for `kapi`, `arch`, `boot-abi` or `main.rs` changes. The one boot hook for drivers is `drivers::init(&BootInfo, &[pci::Device])`. Rebase on `main` before every push and run `tools/run-vm.sh` (it must reach `boot complete`).
+
+## Build and test
+
+```sh
+tools/build.sh                       # kernel ELF + loader EFI, prints the .efi path
+tools/run-vm.sh OUT                  # boot in QEMU q35 + OVMF; OUT/serial.log, OUT/screen.png
+tools/run-vm.sh OUT secure           # signed with the OVMF test key, Secure Boot enforcing
+tools/run-vm.sh OUT unsigned-secure  # must be refused by the firmware
+```
+
+## What works today (VM-tested, 2026-12-01)
 
 | Step | Result |
 |---|---|
-| Boot | UEFI loads `glimmer-kernel.efi` (about 260 KB, fonts included). |
-| Display | Picks the largest firmware mode up to 1920x1200 and keeps the framebuffer. |
-| Leave firmware | Takes the memory map, calls `ExitBootServices`; from then on no firmware code runs. |
-| CPU setup | Our own GDT, TSS (separate fault stack), IDT with exception handlers, and 2 MiB-page identity tables (RAM write-back, framebuffer write-combining, MMIO uncached). |
-| Memory | 64 MiB kernel heap (first-fit free list); Rust `alloc` works. |
-| PCI Express | Finds ECAM through ACPI (RSDP → XSDT → MCFG) and lists every device (8 in the VM). |
-| NVIDIA first contact | For any NVIDIA display device: enables decoding, maps BAR0, reads `PMC_BOOT_0`, `PMC_BOOT_42` (chip, such as AD102), usable VRAM (`0x1183a4`) and the PCIe link. Written, not yet run on real hardware (QEMU has no NVIDIA GPU). |
-| Interface | Draws the Glimmer screen with anti-aliased Inter text: this machine, graphics, devices. |
-| Secure Boot | Signed with the OVMF test key, it boots with Secure Boot enforcing and reports `SecureBoot=1`. The unsigned file is refused by the firmware (`Access Denied`). |
+| Loader | UEFI runs `BOOTX64.EFI`. It picks a display mode, finds ACPI, reads the Secure Boot state, measures the TSC against the firmware clock, copies the embedded kernel ELF to RAM, leaves firmware and builds page tables. One signature covers loader and kernel. |
+| Address space | Kernel linked at `0xffffffff80000000` (`-mcmodel=kernel`, the same as NVIDIA's core). All physical memory at `0xffff800000000000 + phys`. The lower half is emptied at start-up for future processes. |
+| CPU | Own GDT, TSS with a separate fault stack, IDT with an entry stub for all 256 vectors. |
+| Memory | Frame allocator over free and reclaimed boot RAM, contiguous DMA buffers, MMIO mapping with cache types, 64 MiB locked heap. |
+| Interrupts | Legacy PIC masked; local APIC (xAPIC, x2APIC when present) on; 100 Hz timer calibrated against the TSC (5 ticks in 50 ms). A driver vector allocated through `kapi::irq` received a self-sent interrupt: the same path MSI/MSI-X use. |
+| PCI Express | ECAM from ACPI MCFG, capabilities, BAR sizing and mapping, MSI and MSI-X programming. |
+| NVIDIA | For any NVIDIA display device: map BAR0, read chip (`PMC_BOOT_42`), VRAM and PCIe link. Not yet run on real hardware. |
+| Interface | The Glimmer screen with anti-aliased Inter text. |
+| Secure Boot | Signed: boots with Secure Boot enforcing (`SecureBoot=1`). Unsigned: the firmware refuses it (`Access Denied`). |
 
-Not yet: interrupts and timers (APIC), keyboard and mouse (xHCI/USB HID), storage (NVMe), processes and a user/kernel split, SMP, networking.
+Not yet: keyboard/mouse, storage, network, other CPUs, processes and system calls. x2APIC mode has not been exercised (the VM CPU has no x2APIC).
 
-## Architecture
+## Kernel API for drivers (`kernel/src/kapi`)
 
-- **Language and shape.** Rust, `no_std`, one small kernel. Drivers start in-kernel to move fast; each driver gets a narrow interface so it can move out later.
-- **Boot.** UEFI only (x86-64). The kernel is a signed UEFI image for now. Next it splits into a small signed loader (PE) and the kernel proper (ELF, linked in the top 2 GiB). The split is required because NVIDIA's driver core is compiled with `-mcmodel=kernel` (63,000+ `R_X86_64_32S` relocations), which only links at that address.
-- **Secure Boot on Gojira.** Gojira trusts only Microsoft's keys. To boot our own kernel with Secure Boot on, we enroll our own key in the firmware's `db` from the firmware setup screen (one time, at the keyboard). We avoid the shim/MokManager route because it asks for a one-time password.
-- **Updates.** The same A/B model as linux-lab: a trial image gets two tries, a healthy boot blesses it, otherwise the firmware boots the previous one.
+| Need | Call |
+|---|---|
+| DMA buffer (zeroed, contiguous) | `mem::dma_alloc(bytes, align) -> Option<Dma { virt, phys, len }>`, `mem::dma_free` |
+| Raw frames | `mem::alloc_frames(pages, align)`, `mem::free_frames`, `mem::alloc_low_page()` (below 1 MiB, for SMP start-up) |
+| Device registers | `mem::map_mmio(phys, len, Cache::Uncached / WriteCombining / WriteBack) -> virt`, or `pci::Device::map_bar(i, len, cache)` |
+| Address conversion | `mem::phys_to_virt`, `mem::virt_to_phys` (direct-map addresses only) |
+| PCI config | `Device::read32/write32/read16/write16`, `capability(id)`, `bar(i)`, `bar_size(i)`, `enable()` (memory decode + bus master) |
+| Interrupts | `irq::alloc_vector(handler: fn(usize), ctx) -> Option<u8>`, then `Device::enable_msi(v)` or `enable_msix(entry, v)`; `irq::free_vector`. Handlers run with interrupts off; EOI is automatic. |
+| Time | `time::now_ns()`, `time::sleep_us(us)` (busy wait), `time::ticks()` at `TICK_HZ` = 100 |
+| Locking | `sync::SpinLock<T>` (disables interrupts while held) |
+| Logging | `log!(...)`: serial, plus the in-memory console the interface can show |
+| CPUs | `arch::apic::{id, send_ipi(apic_id, vector, mode)}` (mode 5 INIT, 6 start-up), `acpi::cpus(rsdp, &mut ids)` |
 
 ## No passwords
 
@@ -66,7 +95,7 @@ So we implement about 300 real functions natively, instead of carrying a Linux c
 | # | Milestone | Proof | Estimate |
 |---|---|---|---|
 | 0 | Our kernel boots, sees the GPU, reads its ID | VM today; Gojira after key enrollment | done in VM |
-| 1 | Loader/kernel split, APIC interrupts, NVMe read, USB keyboard | Boots on Gojira from its own disk | 1 to 2 weeks |
+| 1 | Loader/kernel split, APIC interrupts, NVMe read, USB keyboard | Boots on Gojira from its own disk | split and interrupts done in VM; drivers in progress |
 | 2 | NVIDIA core links into our kernel with the 300-function layer | `nv-kernel.o` links, RM init runs | 2 to 3 weeks |
 | 3 | GSP firmware boots; the GPU reports name, VRAM, temperature | Our own `nvidia-smi` equivalent on screen | 3 to 6 weeks after 2 |
 | 4 | Display through NVIDIA's modeset core (native resolution, page flips) | Glimmer drawn by the 4090 instead of the firmware framebuffer | 4 to 8 weeks after 3 |
@@ -74,13 +103,4 @@ So we implement about 300 real functions natively, instead of carrying a Linux c
 
 Milestone 5 is the hard one. CUDA and the OpenGL/Vulkan drivers are closed Linux programs that talk to `/dev/nvidiactl`, `/dev/nvidia0` and `/dev/nvidia-uvm`. Running them needs a Linux program loader and system-call layer in our kernel, plus a port of `nvidia-uvm` (about 155,000 lines written directly against Linux, not part of the portable core).
 
-## Files
-
-- `src/main.rs` UEFI entry, leaving firmware, boot sequence
-- `src/arch.rs` port I/O, CPUID, MSRs, GDT/TSS/IDT, page tables
-- `src/mem.rs` kernel heap
-- `src/acpi.rs`, `src/pci.rs` PCI Express discovery
-- `src/nvidia.rs` NVIDIA identification
-- `src/fb.rs`, `src/ui.rs` framebuffer drawing and the Glimmer screen
-- `fonts/` Inter alpha atlases (SIL Open Font License, see `fonts/INTER-LICENSE`), made by `tools/gen-font.py`
-- `tools/run-vm.sh` VM boot test with serial log and screenshot
+Fonts in `kernel/src/ui/fonts/` are Inter alpha atlases (SIL Open Font License, see `INTER-LICENSE` there), made by `tools/gen-font.py`.

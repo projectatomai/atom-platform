@@ -41,11 +41,17 @@ impl fmt::Write for Serial {
     }
 }
 
+pub static LOG_LOCK: crate::kapi::sync::SpinLock<()> = crate::kapi::sync::SpinLock::new(());
+
+/// Log one line to serial and the in-memory console. Usable from any context.
 #[macro_export]
 macro_rules! log {
     ($($t:tt)*) => {{
         use core::fmt::Write;
-        let _ = writeln!($crate::serial::Serial, $($t)*);
-        $crate::console::record(format_args!($($t)*));
+        let _g = $crate::kapi::serial::LOG_LOCK.lock();
+        let ms = $crate::kapi::time::now_ns() / 1_000_000;
+        let _ = write!($crate::kapi::serial::Serial, "[{:>6}] ", ms);
+        let _ = writeln!($crate::kapi::serial::Serial, $($t)*);
+        $crate::kapi::console::record(format_args!($($t)*));
     }};
 }

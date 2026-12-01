@@ -1,0 +1,232 @@
+//! x86-64 basics: port I/O, CPUID, MSRs, control registers, GDT/TSS, IDT.
+
+pub mod apic;
+
+use core::arch::{asm, global_asm};
+use core::ptr::addr_of;
+
+pub unsafe fn outb(port: u16, v: u8) {
+    unsafe { asm!("out dx, al", in("dx") port, in("al") v, options(nostack, preserves_flags)) }
+}
+pub unsafe fn inb(port: u16) -> u8 {
+    let v: u8;
+    unsafe { asm!("in al, dx", out("al") v, in("dx") port, options(nostack, preserves_flags)) }
+    v
+}
+pub unsafe fn outl(port: u16, v: u32) {
+    unsafe { asm!("out dx, eax", in("dx") port, in("eax") v, options(nostack, preserves_flags)) }
+}
+pub unsafe fn inl(port: u16) -> u32 {
+    let v: u32;
+    unsafe { asm!("in eax, dx", out("eax") v, in("dx") port, options(nostack, preserves_flags)) }
+    v
+}
+
+pub fn cpuid(leaf: u32, sub: u32) -> [u32; 4] {
+    let r = core::arch::x86_64::__cpuid_count(leaf, sub);
+    [r.eax, r.ebx, r.ecx, r.edx]
+}
+
+pub unsafe fn rdmsr(msr: u32) -> u64 {
+    let (lo, hi): (u32, u32);
+    unsafe { asm!("rdmsr", in("ecx") msr, out("eax") lo, out("edx") hi, options(nostack)) }
+    (hi as u64) << 32 | lo as u64
+}
+pub unsafe fn wrmsr(msr: u32, v: u64) {
+    unsafe { asm!("wrmsr", in("ecx") msr, in("eax") v as u32, in("edx") (v >> 32) as u32, options(nostack)) }
+}
+
+pub fn rdtsc() -> u64 {
+    unsafe { core::arch::x86_64::_rdtsc() }
+}
+
+pub fn cr2() -> u64 {
+    let v: u64;
+    unsafe { asm!("mov {}, cr2", out(reg) v) };
+    v
+}
+pub fn cr3() -> u64 {
+    let v: u64;
+    unsafe { asm!("mov {}, cr3", out(reg) v) };
+    v
+}
+pub unsafe fn set_cr3(v: u64) {
+    unsafe { asm!("mov cr3, {}", in(reg) v) };
+}
+
+pub fn interrupts_on() {
+    unsafe { asm!("sti", options(nomem, nostack)) }
+}
+pub fn interrupts_off() {
+    unsafe { asm!("cli", options(nomem, nostack)) }
+}
+/// Interrupt-enabled flag, for save/restore around critical sections.
+pub fn interrupts_enabled() -> bool {
+    let f: u64;
+    unsafe { asm!("pushfq; pop {}", out(reg) f, options(nomem)) };
+    f & 0x200 != 0
+}
+/// Wait for the next interrupt.
+pub fn wait() {
+    unsafe { asm!("sti; hlt", options(nomem, nostack)) }
+}
+pub fn halt_forever() -> ! {
+    loop {
+        unsafe { asm!("cli; hlt", options(nomem, nostack)) }
+    }
+}
+
+/// CPU brand string, e.g. "AMD Ryzen 9 7950X".
+pub fn brand(buf: &mut [u8; 48]) -> &str {
+    if cpuid(0x8000_0000, 0)[0] < 0x8000_0004 {
+        return "x86-64";
+    }
+    for i in 0..3 {
+        let r = cpuid(0x8000_0002 + i, 0);
+        for (j, w) in r.iter().enumerate() {
+            buf[(i as usize) * 16 + j * 4..][..4].copy_from_slice(&w.to_le_bytes());
+        }
+    }
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(48);
+    core::str::from_utf8(&buf[..end]).unwrap_or("x86-64").trim()
+}
+
+// ---------------------------------------------------------------- GDT + TSS
+// One GDT/TSS for the boot CPU for now. SMP will give each CPU its own.
+
+pub const KERNEL_CS: u16 = 0x08;
+pub const KERNEL_DS: u16 = 0x10;
+
+#[repr(C, packed)]
+struct Tss {
+    _r0: u32,
+    rsp: [u64; 3],
+    _r1: u64,
+    ist: [u64; 7],
+    _r2: u64,
+    _r3: u16,
+    iomap: u16,
+}
+
+static mut TSS: Tss = Tss { _r0: 0, rsp: [0; 3], _r1: 0, ist: [0; 7], _r2: 0, _r3: 0, iomap: 104 };
+static mut GDT: [u64; 5] = [0, 0x00af_9a00_0000_ffff, 0x00cf_9200_0000_ffff, 0, 0];
+#[repr(C, align(16))]
+struct Stack([u8; 16384]);
+static mut FAULT_STACK: Stack = Stack([0; 16384]);
+
+#[repr(C, packed)]
+struct Dtr {
+    limit: u16,
+    base: u64,
+}
+
+pub unsafe fn init_gdt() {
+    unsafe {
+        TSS.ist[0] = addr_of!(FAULT_STACK) as u64 + 16384;
+        let base = addr_of!(TSS) as u64;
+        let limit = (core::mem::size_of::<Tss>() - 1) as u64;
+        GDT[3] = limit & 0xffff | (base & 0xff_ffff) << 16 | 0x89 << 40 | (limit >> 16 & 0xf) << 48 | (base >> 24 & 0xff) << 56;
+        GDT[4] = base >> 32;
+        let d = Dtr { limit: (5 * 8 - 1) as u16, base: addr_of!(GDT) as u64 };
+        asm!(
+            "lgdt [{d}]",
+            "push 0x08",
+            "lea {t}, [rip + 2f]",
+            "push {t}",
+            "retfq",
+            "2:",
+            "mov {s:x}, 0x10",
+            "mov ds, {s:x}", "mov es, {s:x}", "mov ss, {s:x}",
+            "xor {s:e}, {s:e}",
+            "mov fs, {s:x}", "mov gs, {s:x}",
+            "mov {s:x}, 0x18",
+            "ltr {s:x}",
+            d = in(reg) &d, t = out(reg) _, s = out(reg) _,
+        );
+    }
+}
+
+// ---------------------------------------------------------------- IDT
+
+global_asm!(include_str!(concat!(env!("OUT_DIR"), "/isr.s")));
+
+global_asm!(
+    ".section .text",
+    "isr_common:",
+    "push rax", "push rbx", "push rcx", "push rdx", "push rsi", "push rdi", "push rbp",
+    "push r8", "push r9", "push r10", "push r11", "push r12", "push r13", "push r14", "push r15",
+    "mov rdi, rsp",
+    "mov rbp, rsp",
+    "and rsp, -16",
+    "cld",
+    "call {h}",
+    "mov rsp, rbp",
+    "pop r15", "pop r14", "pop r13", "pop r12", "pop r11", "pop r10", "pop r9", "pop r8",
+    "pop rbp", "pop rdi", "pop rsi", "pop rdx", "pop rcx", "pop rbx", "pop rax",
+    "add rsp, 16",
+    "iretq",
+    h = sym crate::kapi::irq::dispatch,
+);
+
+unsafe extern "C" {
+    static isr_stubs: u8;
+}
+
+/// Saved state at interrupt entry.
+#[repr(C)]
+pub struct Frame {
+    pub r15: u64,
+    pub r14: u64,
+    pub r13: u64,
+    pub r12: u64,
+    pub r11: u64,
+    pub r10: u64,
+    pub r9: u64,
+    pub r8: u64,
+    pub rbp: u64,
+    pub rdi: u64,
+    pub rsi: u64,
+    pub rdx: u64,
+    pub rcx: u64,
+    pub rbx: u64,
+    pub rax: u64,
+    pub vector: u64,
+    pub error: u64,
+    pub rip: u64,
+    pub cs: u64,
+    pub rflags: u64,
+    pub rsp: u64,
+    pub ss: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Gate {
+    lo: u64,
+    hi: u64,
+}
+static mut IDT: [Gate; 256] = [Gate { lo: 0, hi: 0 }; 256];
+
+pub unsafe fn init_idt() {
+    unsafe {
+        let base = addr_of!(isr_stubs) as u64;
+        for v in 0..256u64 {
+            let h = base + v * 16;
+            // Double fault (8), NMI (2) and machine check (18) use the fault stack.
+            let ist = if v == 8 || v == 2 || v == 18 { 1 } else { 0 };
+            IDT[v as usize] = Gate {
+                lo: h & 0xffff | (KERNEL_CS as u64) << 16 | ist << 32 | 0x8e << 40 | (h >> 16 & 0xffff) << 48,
+                hi: h >> 32,
+            };
+        }
+        load_idt();
+    }
+}
+
+/// Load the shared IDT on this CPU (application processors call this too).
+pub unsafe fn load_idt() {
+    unsafe {
+        let d = Dtr { limit: (256 * 16 - 1) as u16, base: addr_of!(IDT) as u64 };
+        asm!("lidt [{}]", in(reg) &d);
+    }
+}

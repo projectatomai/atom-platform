@@ -1,0 +1,15 @@
+[package]
+name = "glimmer-kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Glimmer's own kernel. No Linux."
+
+[dependencies]
+boot-abi = { path = "../boot-abi" }
+
+[[bin]]
+name = "glimmer-kernel"
+path = "src/main.rs"
+test = false
+bench = false

@@ -1,5 +1,5 @@
-//! Kernel heap. The loader reserves one contiguous block before leaving
-//! firmware; this is a first-fit free-list allocator over it.
+//! Kernel heap: a first-fit free-list allocator over one contiguous block
+//! of frames taken at start-up. Guarded by a spin lock.
 
 use core::alloc::{GlobalAlloc, Layout};
 use core::ptr::null_mut;
@@ -40,8 +40,8 @@ fn round(l: &Layout) -> (usize, usize) {
     (size, l.align().max(16))
 }
 
-unsafe impl GlobalAlloc for Heap {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+impl Heap {
+    unsafe fn alloc_inner(&self, l: Layout) -> *mut u8 {
         let (size, align) = round(&l);
         unsafe {
             let mut prev: *mut *mut Free = self.head.get();
@@ -77,7 +77,7 @@ unsafe impl GlobalAlloc for Heap {
         }
     }
 
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+    unsafe fn dealloc_inner(&self, p: *mut u8, l: Layout) {
         let (size, _) = round(&l);
         unsafe {
             // Insert sorted by address and merge with neighbours.
@@ -104,5 +104,18 @@ unsafe impl GlobalAlloc for Heap {
                 }
             }
         }
+    }
+}
+
+static LOCK: crate::kapi::sync::SpinLock<()> = crate::kapi::sync::SpinLock::new(());
+
+unsafe impl GlobalAlloc for Heap {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let _g = LOCK.lock();
+        unsafe { self.alloc_inner(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        let _g = LOCK.lock();
+        unsafe { self.dealloc_inner(p, l) }
     }
 }

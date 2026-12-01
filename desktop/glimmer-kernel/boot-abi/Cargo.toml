@@ -1,0 +1,6 @@
+[package]
+name = "boot-abi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The hand-off between the Glimmer loader and the Glimmer kernel."

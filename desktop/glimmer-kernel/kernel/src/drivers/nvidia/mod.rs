@@ -2,14 +2,15 @@
 //! map BAR0 and read identification registers. Read-only; nothing here
 //! changes GPU state except enabling PCI memory decoding.
 
-use crate::arch::{Cache, Paging};
+use crate::kapi::mem::Cache;
 use crate::pci::Device;
 use alloc::format;
 use alloc::string::String;
 
 pub struct Gpu {
     pub dev: Device,
-    pub bar0: u64,
+    pub bar0: u64,     // physical
+    pub regs: u64,     // mapped BAR0
     pub boot0: u32,
     pub boot42: u32,
     pub chipset: u16,
@@ -17,8 +18,8 @@ pub struct Gpu {
     pub link: (u8, u8), // PCIe generation, lanes
 }
 
-fn rd(bar0: u64, off: u64) -> u32 {
-    unsafe { core::ptr::read_volatile((bar0 + off) as *const u32) }
+fn rd(regs: u64, off: u64) -> u32 {
+    unsafe { core::ptr::read_volatile((regs + off) as *const u32) }
 }
 
 pub fn chip_name(chipset: u16) -> String {
@@ -48,21 +49,16 @@ pub fn product(device: u16) -> &'static str {
 }
 
 fn pcie_link(d: &Device) -> (u8, u8) {
-    let mut p = (d.read32(0x34) & 0xfc) as u16;
-    let mut guard = 0;
-    while p != 0 && guard < 48 {
-        let h = d.read32(p);
-        if h & 0xff == 0x10 {
+    match d.capability(0x10) {
+        Some(p) => {
             let st = d.read16(p + 0x12);
-            return ((st & 0xf) as u8, (st >> 4 & 0x3f) as u8);
+            ((st & 0xf) as u8, (st >> 4 & 0x3f) as u8)
         }
-        p = (h >> 8 & 0xfc) as u16;
-        guard += 1;
+        None => (0, 0),
     }
-    (0, 0)
 }
 
-pub fn probe(dev: &Device, paging: &mut Paging) -> Option<Gpu> {
+pub fn probe(dev: &Device) -> Option<Gpu> {
     if dev.vendor != 0x10de || dev.class != 0x03 {
         return None;
     }
@@ -71,13 +67,12 @@ pub fn probe(dev: &Device, paging: &mut Paging) -> Option<Gpu> {
         return None;
     }
     dev.enable();
-    paging.map(bar0, 16 << 20, Cache::Uncached);
-    unsafe { crate::arch::flush_tlb() };
-    let boot0 = rd(bar0, 0x0);
-    let boot42 = rd(bar0, 0xa00);
+    let regs = dev.map_bar(0, 16 << 20, Cache::Uncached)?;
+    let boot0 = rd(regs, 0x0);
+    let boot42 = rd(regs, 0xa00);
     // Turing and later report the chipset in BOOT_42; older chips in BOOT_0.
     let chipset = if boot42 != 0 && boot42 != 0xffff_ffff { (boot42 >> 20 & 0x1ff) as u16 } else { (boot0 >> 20 & 0x1ff) as u16 };
     // NV_USABLE_FB_SIZE_IN_MB, valid from GA102 on (what nouveau reads too).
-    let vram_mib = if chipset >= 0x172 { rd(bar0, 0x1183a4) } else { 0 };
-    Some(Gpu { dev: *dev, bar0, boot0, boot42, chipset, vram_mib, link: pcie_link(dev) })
+    let vram_mib = if chipset >= 0x172 { rd(regs, 0x1183a4) } else { 0 };
+    Some(Gpu { dev: *dev, bar0, regs, boot0, boot42, chipset, vram_mib, link: pcie_link(dev) })
 }

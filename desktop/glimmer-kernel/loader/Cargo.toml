@@ -1,0 +1,9 @@
+[package]
+name = "glimmer-loader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Signed UEFI loader that carries the Glimmer kernel inside it."
+
+[dependencies]
+boot-abi = { path = "../boot-abi" }

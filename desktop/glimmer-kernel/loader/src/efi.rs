@@ -124,12 +124,7 @@ pub struct MemoryDescriptor {
 }
 
 pub const LOADER_DATA: u32 = 2;
-pub const CONVENTIONAL: u32 = 7;
 
-/// True for memory the CPU should cache (RAM of any kind, not MMIO).
-pub fn is_ram(ty: u32) -> bool {
-    matches!(ty, 1..=7 | 9 | 10 | 14)
-}
 
 pub fn print(st: *mut SystemTable, s: &str) {
     let mut buf = [0u16; 256];

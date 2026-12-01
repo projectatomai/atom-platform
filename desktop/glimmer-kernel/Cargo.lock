@@ -3,5 +3,19 @@
 version = 4
 
 [[package]]
+name = "boot-abi"
+version = "0.2.0"
+
+[[package]]
 name = "glimmer-kernel"
-version = "0.1.0"
+version = "0.2.0"
+dependencies = [
+ "boot-abi",
+]
+
+[[package]]
+name = "glimmer-loader"
+version = "0.2.0"
+dependencies = [
+ "boot-abi",
+]
