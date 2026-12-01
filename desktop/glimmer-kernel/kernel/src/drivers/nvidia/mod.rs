@@ -7,6 +7,17 @@ use crate::pci::Device;
 use alloc::format;
 use alloc::string::String;
 
+// NVIDIA's resource manager, linked in only when the kernel is built with
+// NVIDIA_CORE_DIR (kernel/build.rs then sets cfg(nvidia_core)).
+#[cfg(nvidia_core)]
+pub mod host;
+#[cfg(nvidia_core)]
+mod rm;
+#[cfg(nvidia_core)]
+pub use host::set_boot_info;
+/// The NVIDIA release the glue (and, when linked, the cores) come from.
+pub const NVIDIA_VERSION: &str = nvidia_glue::VERSION;
+
 pub struct Gpu {
     pub dev: Device,
     pub bar0: u64,     // physical
@@ -59,6 +70,8 @@ fn pcie_link(d: &Device) -> (u8, u8) {
 }
 
 pub fn probe(dev: &Device) -> Option<Gpu> {
+    #[cfg(nvidia_core)]
+    rm::saw_device(dev);
     if dev.vendor != 0x10de || dev.class != 0x03 {
         return None;
     }

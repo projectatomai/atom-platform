@@ -9,6 +9,8 @@ description = "Glimmer's own kernel. No Linux."
 boot-abi = { path = "../boot-abi" }
 glimmer-ui = { path = "../../glimmer-ui" }
 linux-abi = { path = "../linux-abi" }
+# NVIDIA's OS layer; only used (and linked) when built with NVIDIA_CORE_DIR.
+nvidia-glue = { path = "../nvidia-glue" }
 
 [[bin]]
 name = "glimmer-kernel"

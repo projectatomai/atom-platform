@@ -13,6 +13,7 @@ dependencies = [
  "boot-abi",
  "glimmer-ui",
  "linux-abi",
+ "nvidia-glue",
 ]
 
 [[package]]
