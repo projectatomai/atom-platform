@@ -29,6 +29,7 @@ else
   code=/usr/share/OVMF/OVMF_CODE_4M.fd; vars=/usr/share/OVMF/OVMF_VARS_4M.fd
 fi
 cp "$vars" "$out/vars.fd"
+[ -n "${NVME_IMG:-}" ] || truncate -s 1M "$out/nvme.img"
 # Test module, standing in for NVIDIA GSP firmware.
 mkdir -p "$out/esp/glimmer/modules/test/sub"
 printf 'glimmer module test\n' > "$out/esp/glimmer/modules/test/sub/hello.txt"
@@ -45,7 +46,7 @@ qemu-system-x86_64 -machine q35,accel=$accel,smm=on -cpu max -m 2G -smp 2 \
   -drive if=pflash,format=raw,readonly=on,file="$code" \
   -drive if=pflash,format=raw,file="$out/vars.fd" \
   -drive format=raw,file=fat:rw:"$out/esp" \
-  -device nvme,serial=GLIMMERTEST,drive=nv -drive if=none,id=nv,format=raw,file="${NVME_IMG:-/dev/null}" \
+  -device nvme,serial=GLIMMERTEST,drive=nv -drive if=none,id=nv,format=raw,file="${NVME_IMG:-$out/nvme.img}" \
   -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-mouse,bus=xhci.0 \
   -netdev "user,id=n0${NETDEV_OPTS:+,$NETDEV_OPTS}" -device "${NIC:-e1000e},netdev=n0" ${EXTRA_QEMU:-} \
   -vga std -display none -serial file:"$out/serial.log" \
