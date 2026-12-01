@@ -7,6 +7,7 @@ pub mod hal;
 pub mod nvidia;
 pub mod smp;
 pub mod update;
+pub mod usb;
 pub mod watchdog;
 
 use crate::pci::Device;
@@ -27,6 +28,7 @@ pub fn init(info: &BootInfo, devices: &[Device]) {
     status([smp::init(info.rsdp)]);
     smp::self_test();
     status([update::init(info)]);
+    status(usb::init(devices));
     // Armed last: from here on the polling loop must keep it fed.
     status([watchdog::init(devices, 40)]);
 }
@@ -36,5 +38,5 @@ pub fn init(info: &BootInfo, devices: &[Device]) {
 pub fn poll() {
     watchdog::pet();
     update::poll();
+    usb::poll();
 }
-
