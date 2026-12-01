@@ -560,3 +560,14 @@ fn selftest(lines: &mut Vec<String>) {
     log!("storage test: ---- end: {} passed, {} failed, {} ms ----", pass, fail, crate::drivers::hal::now_ms() - t0);
     lines.push(format!("storage self-test: {} passed, {} failed", pass, fail));
 }
+
+/// Flush and cleanly shut down every NVMe controller (CC.SHN), so drives
+/// with a volatile write cache lose nothing. Call before reboot or power-off.
+pub fn shutdown() {
+    if let Ok(s) = state() {
+        for c in &s.ctrls {
+            c.shutdown();
+        }
+        crate::log!("storage: {} NVMe controller(s) shut down", s.ctrls.len());
+    }
+}

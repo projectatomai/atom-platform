@@ -166,5 +166,6 @@ pub fn slot_path(slot: u8) -> &'static str {
 
 /// Reboot through the firmware (cold reset).
 pub fn reboot() -> ! {
+    super::storage::shutdown();
     uefi::reset(0)
 }
