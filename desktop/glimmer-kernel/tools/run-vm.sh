@@ -55,7 +55,7 @@ fi
 [ -n "${MODULES_DIR:-}" ] && cp -r "$MODULES_DIR"/. "$out/esp/glimmer/modules/"
 rm -f "$out/serial.log" "$out/mon.sock"
 accel=tcg; [ -w /dev/kvm ] && accel=kvm
-qemu-system-x86_64 -machine q35,accel=$accel,smm=on -cpu max -m 2G -smp ${SMP:-4} \
+qemu-system-x86_64 -machine q35,accel=$accel,smm=on -cpu ${CPU:-max} -m ${MEM:-2G} -smp ${SMP:-4} \
   -global driver=cfi.pflash01,property=secure,value=on \
   -drive if=pflash,format=raw,readonly=on,file="$code" \
   -drive if=pflash,format=raw,file="$out/vars.fd" \
