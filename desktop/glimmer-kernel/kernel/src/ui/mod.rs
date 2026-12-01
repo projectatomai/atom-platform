@@ -1,10 +1,24 @@
-//! The first Glimmer screen drawn by our own kernel.
+//! Glimmer's interface on our kernel.
+//!
+//! The interface itself (compositor, windows, text, the Glimmer app and
+//! passwordless sign-in) is the `glimmer-ui` crate in `desktop/glimmer-ui`.
+//! This module connects it to the machine: the framebuffer, the real-time
+//! clock, and input. `draw` paints the first frame; then a kernel thread
+//! runs the interface at up to 100 frames a second, copying only what changed.
+//!
+//! Input: until the drivers thread delivers USB HID events, keyboard and
+//! mouse come from the i8042 PS/2 controller, polled here (ps2.rs).
 
 pub mod fb;
+mod ps2;
+mod rtc;
 
-use fb::{Fb, Font, rgb};
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
+use fb::Fb;
+use glimmer_ui::input::Event;
+use glimmer_ui::wm::Desktop;
 
 pub struct Facts {
     pub cpu: String,
@@ -16,91 +30,60 @@ pub struct Facts {
     pub devices: Vec<String>,
 }
 
-const BG: u32 = rgb(0, 0, 0);
-const INK: u32 = rgb(244, 241, 234);
-const DIM: u32 = rgb(150, 146, 138);
-const GOLD: u32 = rgb(255, 200, 92);
-const PANEL: u32 = rgb(16, 15, 14);
-const EDGE: u32 = rgb(44, 41, 37);
+struct Running {
+    desk: Desktop,
+    fb: Fb,
+    input: ps2::Ps2,
+}
 
+/// Start Glimmer: paint the first frame into `fb.back` (the caller presents
+/// it) and start the interface thread.
 pub fn draw(fb: &mut Fb, f: &Facts) {
-    let (w, h) = (fb.w as i32, fb.h as i32);
-    fb.fill(0, 0, w, h, BG);
-
-    // A soft warm glow behind the title (integer math: this target has no FPU use).
-    let cx = w / 2;
-    let cy = 0;
-    let rad = (w.max(h) * 6 / 10) as i64;
-    for y in 0..(h * 7 / 10) {
-        for x in 0..w {
-            let dx = (x - cx) as i64;
-            let dy = ((y - cy) * 2) as i64;
-            let d2 = dx * dx + dy * dy;
-            if d2 < rad * rad {
-                let t = 255 - (d2 * 255 / (rad * rad)) as u32; // 255 at centre
-                let a = t * t / 255 * 46 / 255; // gentle falloff, max ~18%
-                let i = y as usize * fb.w + x as usize;
-                let c = fb.back[i];
-                let r = ((c >> 16 & 0xff) + (255 * a) / 255).min(255);
-                let g = ((c >> 8 & 0xff) + (170 * a) / 255).min(255);
-                let b = ((c & 0xff) + (60 * a) / 255).min(255);
-                fb.back[i] = r << 16 | g << 8 | b;
-            }
-        }
-    }
-
-    let title = Font::title();
-    let body = Font::body();
-    let bold = Font::bold();
-
-    let m = (w / 16).max(24);
-    let mut y = m + title.ascent;
-    fb.text(&title, m, y, "Glimmer", INK);
-    y += 44;
-    fb.text(&body, m, y, "Running on our own kernel. No Linux underneath.", DIM);
-    y += 40;
-
-    // Two columns of panels.
-    let gap = 24;
-    let colw = (w - 2 * m - gap) / 2;
-    let line = body.line + 6;
-    let top = y;
-
-    let card = |fb: &mut Fb, x: i32, y: i32, head: &str, rows: &[(&str, &str)], extra: &[String]| -> i32 {
-        let n = rows.len() + extra.len();
-        let ph = 28 + bold.line + 12 + n as i32 * line + 16;
-        fb.panel(x, y, colw, ph, 14, PANEL, EDGE);
-        let mut yy = y + 24 + bold.ascent;
-        fb.text(&bold, x + 24, yy, head, GOLD);
-        yy += 12 + line;
-        for (k, v) in rows {
-            fb.text(&body, x + 24, yy, k, DIM);
-            fb.text(&body, x + 24 + 150, yy, v, INK);
-            yy += line;
-        }
-        for e in extra {
-            fb.text(&body, x + 24, yy, e, INK);
-            yy += line;
-        }
-        ph
+    let machine = glimmer_ui::Machine {
+        name: String::from("This computer"),
+        cpu: f.cpu.clone(),
+        memory_mib: f.memory_mib,
+        display: f.display.clone(),
+        firmware: f.firmware.clone(),
+        secure_boot: f.secure_boot.clone(),
+        gpu: f.gpu.clone(),
+        devices: f.devices.clone(),
+        // No device key exists yet: it is made at install time (TPM-sealed where present).
+        device_key: String::new(),
+        kernel: alloc::format!("Glimmer kernel {}, no Linux underneath", env!("CARGO_PKG_VERSION")),
     };
+    let clock = rtc::read();
+    crate::log!("ui: clock {:02}:{:02} {}/{}", clock.hour, clock.minute, clock.month, clock.day);
+    let mut desk = glimmer_ui::boot(fb.w as i32, fb.h as i32, machine, clock);
+    let t0 = crate::kapi::time::now_ns();
+    desk.render();
+    fb.back.copy_from_slice(&desk.screen.px);
+    crate::log!("ui: first frame in {} ms", (crate::kapi::time::now_ns() - t0) / 1_000_000);
+    let input = ps2::Ps2::init();
+    crate::log!("ui: input {}", input.describe());
+    let run = Box::new(Running { desk, fb: fb.twin(), input });
+    crate::sched::spawn("glimmer-ui", run_loop, Box::into_raw(run) as usize);
+}
 
-    let mem = alloc::format!("{} MiB", f.memory_mib);
-    let rows = [
-        ("Processor", f.cpu.as_str()),
-        ("Memory", mem.as_str()),
-        ("Display", f.display.as_str()),
-        ("Firmware", f.firmware.as_str()),
-        ("Secure Boot", f.secure_boot.as_str()),
-    ];
-    let h1 = card(fb, m, top, "This machine", &rows, &[]);
-    card(fb, m, top + h1 + gap, "Graphics", &[], &f.gpu);
-
-    let maxdev = ((h - top - m) / line - 3).max(1) as usize;
-    let mut devs: Vec<String> = f.devices.iter().take(maxdev).cloned().collect();
-    if f.devices.len() > maxdev {
-        devs.push(alloc::format!("and {} more", f.devices.len() - maxdev));
+fn run_loop(arg: usize) {
+    let run = unsafe { &mut *(arg as *mut Running) };
+    let mut last = crate::kapi::time::now_ns();
+    let mut events: Vec<Event> = Vec::new();
+    loop {
+        run.input.poll(&mut events);
+        let now = crate::kapi::time::now_ns();
+        let ms = ((now - last) / 1_000_000) as u32;
+        if ms > 0 {
+            last += ms as u64 * 1_000_000;
+            events.push(Event::Tick { ms });
+        }
+        // Input is never logged: what people type stays private.
+        for e in events.drain(..) {
+            run.desk.handle(e);
+        }
+        if let Some(r) = run.desk.render() {
+            run.fb.present_from(&run.desk.screen.px, r);
+        }
+        crate::sched::sleep_ms(10);
     }
-    let head = alloc::format!("Devices found ({})", f.devices.len());
-    card(fb, m + colw + gap, top, &head, &[], &devs);
 }

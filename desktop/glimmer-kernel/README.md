@@ -13,7 +13,7 @@ The Linux-based Glimmer in [`../linux-lab`](../linux-lab) stays installed on Goj
 | `kernel/src/main.rs`, `arch/`, `kapi/`, `acpi.rs`, `pci.rs` | Boot sequence, CPU, memory, interrupts, time, PCI | Kernel core (lead) |
 | `kernel/src/drivers/<name>/` | NVMe, filesystem, xHCI/USB HID, Ethernet, TCP/IP, A/B updates, SMP bring-up | Hardware drivers |
 | `kernel/src/drivers/nvidia/` | NVIDIA open driver port (`os_*`/`nv_*` layer, RM core link, GSP) | NVIDIA port |
-| `kernel/src/ui/` | Glimmer interface on the framebuffer, later the GPU | Native interface |
+| `kernel/src/ui/`, `../glimmer-ui/` (crate) | Glimmer interface: compositor, windows, text, input, the Glimmer app, passwordless sign-in. Framebuffer now, GPU later | Native interface |
 | `linux-abi/` (crate) | Linux program loader and system calls for CUDA's closed libraries | CUDA |
 
 Rules: change only your own paths; ask the lead for `kapi`, `arch`, `boot-abi` or `main.rs` changes. The one boot hook for drivers is `drivers::init(&BootInfo, &[pci::Device])`. Rebase on `main` before every push and run `tools/run-vm.sh` (it must reach `boot complete`).

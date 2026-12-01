@@ -1,0 +1,13 @@
+[package]
+name = "glimmer-ui"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Glimmer's native interface: compositor, windows, text, input and the Glimmer app. no_std + alloc."
+
+[dependencies]
+
+[features]
+default = []
+std = []
+

@@ -7,6 +7,7 @@ description = "Glimmer's own kernel. No Linux."
 
 [dependencies]
 boot-abi = { path = "../boot-abi" }
+glimmer-ui = { path = "../../glimmer-ui" }
 
 [[bin]]
 name = "glimmer-kernel"

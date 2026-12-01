@@ -11,6 +11,7 @@ name = "glimmer-kernel"
 version = "0.2.0"
 dependencies = [
  "boot-abi",
+ "glimmer-ui",
 ]
 
 [[package]]
@@ -19,6 +20,10 @@ version = "0.2.0"
 dependencies = [
  "boot-abi",
 ]
+
+[[package]]
+name = "glimmer-ui"
+version = "0.1.0"
 
 [[package]]
 name = "linux-abi"
