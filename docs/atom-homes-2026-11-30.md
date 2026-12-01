@@ -6,6 +6,10 @@ Revision: 2026-11-30. Owner decision. Concept in development; no homes, services
 
 ATOM Homes is a for-profit house company that prints low-cost homes. Every Project ATOM company is for-profit. We don't use nonprofit, church or other tax-exempt structures, and we pay our taxes.
 
+## Land strategy
+
+Same approach as ATOM Services: we don't compete for expensive property. ATOM Homes buys cheap land and makes it valuable by building on it: printed homes, utilities, solar and the services that come with them. The value we create goes into the homes we sell.
+
 ## The house
 
 Low-cost printed homes, designed as one system: accessible, repairable and all-electric, with efficient heating, cooling and ventilation, solar roofing, efficient appliances, and plumbing that can be serviced without tearing the house apart. See the integrated open homes research on projectatom.ai/open-designs.
@@ -29,4 +33,4 @@ Both are optional. Buying a house never requires a service plan. Both are delive
 
 ## To validate before any offer
 
-Mortgage lending licenses, consumer-lending and disclosure rules, and how a Bitcoin-denominated mortgage and title transfer are handled in each market; custody and treasury for Bitcoin received; capital to fund the mortgages; Printing method, materials and code approval in each market; land, permitting and utility connection; real build cost and sale price; warranty; licensing, insurance and background checks for cleaners and maintenance staff; service areas, scheduling and pricing for both add-ons; employment versus contractor status; and local tax registration.
+Mortgage lending licenses, consumer-lending and disclosure rules, and how a Bitcoin-denominated mortgage and title transfer are handled in each market; custody and treasury for Bitcoin received; capital to fund the mortgages; Which cheap land is actually buildable (zoning, utilities, roads, water, flood and soil risk) and what it costs to bring it up to standard; Printing method, materials and code approval in each market; land, permitting and utility connection; real build cost and sale price; warranty; licensing, insurance and background checks for cleaners and maintenance staff; service areas, scheduling and pricing for both add-ons; employment versus contractor status; and local tax registration.
