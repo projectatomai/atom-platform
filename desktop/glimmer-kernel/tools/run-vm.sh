@@ -3,6 +3,11 @@
 #   tools/run-vm.sh OUT_DIR [secure]
 # Writes OUT_DIR/serial.log and OUT_DIR/screen.png. With "secure", the kernel
 # is signed with OVMF's snakeoil test key and booted with Secure Boot enforcing.
+# Optional env: SECS (boot timeout), NVME_IMG (raw image for the NVMe drive),
+# NIC (e1000e|igb), NETDEV_OPTS (extra user-net options, e.g.
+# hostfwd=tcp::5555-:80), EXTRA_QEMU (more qemu args), INPUT (monitor
+# commands sent after boot, ';'-separated, e.g. "sendkey a;mouse_move 5 5"),
+# AFTER (seconds to keep running after INPUT, before the screenshot).
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 out="$(mkdir -p "$1" && cd "$1" && pwd)"
@@ -35,8 +40,9 @@ qemu-system-x86_64 -machine q35,accel=$accel,smm=on -cpu max -m 2G -smp 2 \
   -drive if=pflash,format=raw,readonly=on,file="$code" \
   -drive if=pflash,format=raw,file="$out/vars.fd" \
   -drive format=raw,file=fat:rw:"$out/esp" \
-  -device nvme,serial=GLIMMERTEST,drive=nv -drive if=none,id=nv,format=raw,file=/dev/null \
-  -device qemu-xhci -device usb-kbd \
+  -device nvme,serial=GLIMMERTEST,drive=nv -drive if=none,id=nv,format=raw,file="${NVME_IMG:-/dev/null}" \
+  -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 -device usb-mouse,bus=xhci.0 \
+  -netdev "user,id=n0${NETDEV_OPTS:+,$NETDEV_OPTS}" -device "${NIC:-e1000e},netdev=n0" ${EXTRA_QEMU:-} \
   -vga std -display none -serial file:"$out/serial.log" \
   -monitor unix:"$out/mon.sock",server,nowait -no-reboot &
 qpid=$!
@@ -45,11 +51,15 @@ for _ in $(seq "$secs"); do
   grep -q "boot complete\|PANIC\|TRAP" "$out/serial.log" 2>/dev/null && break
 done
 sleep 2
-python3 - "$out" <<'PY'
+python3 - "$out" "${INPUT:-}" "${AFTER:-0}" <<'PY'
 import socket, sys, time
-out = sys.argv[1]
+out, inp, after = sys.argv[1], sys.argv[2], float(sys.argv[3])
 s = socket.socket(socket.AF_UNIX); s.connect(f"{out}/mon.sock")
-s.recv(4096); s.send(f"screendump {out}/screen.ppm\n".encode()); time.sleep(2)
+s.recv(4096)
+for cmd in [c.strip() for c in inp.split(";") if c.strip()]:
+    s.send((cmd + "\n").encode()); time.sleep(0.7)
+time.sleep(after)
+s.send(f"screendump {out}/screen.ppm\n".encode()); time.sleep(2)
 s.send(b"quit\n"); time.sleep(0.5)
 from PIL import Image
 Image.open(f"{out}/screen.ppm").save(f"{out}/screen.png")
