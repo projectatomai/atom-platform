@@ -66,4 +66,24 @@ bindgen "$tmp/kms.h" "${common_args[@]}" \
   -I"$kms_dir/include" -I"$rm_dir/arch/nvalloc/unix/include" \
   -D_LANGUAGE_C -D__NO_CTYPE -DNV_LINUX --target=x86_64-unknown-linux-gnu -ffreestanding -w
 
-echo "bindings: $(grep -c 'pub fn' "$here/src/bindings.rs") RM fns, $(grep -c 'pub fn' "$here/src/kms/bindings.rs") KMS fns"
+cat > "$tmp/uvm.h" <<'EOF'
+#include "nvtypes.h"
+#include "nvstatus.h"
+#include "nv.h"
+#include "nv_uvm_types.h"
+#include "rm-gpu-ops.h"
+EOF
+
+# rm_gpu_ops_*: the RM's interface for the unified-memory layer (Linux's
+# nvidia-uvm reaches it through nv_uvm_interface.c). rm-gpu-ops.h lives only
+# in the Linux glue's tree.
+bindgen "$tmp/uvm.h" "${common_args[@]}" \
+  --allowlist-function 'rm_gpu_ops_.*' \
+  --allowlist-type 'Uvm.*|uvm.*|nvgpu.*|gpu.*' \
+  --allowlist-var 'UVM_.*' \
+  --blocklist-type 'nvidia_stack_t' --raw-line 'pub type nvidia_stack_t = crate::bindings::nvidia_stack_t;' \
+  -o "$here/src/uvm/bindings.rs" -- \
+  -include "$common/sdk/nvidia/inc/cpuopsys.h" "${rm_inc[@]}" -I"$src/kernel-open/common/inc" "${port_defs[@]}" \
+  --target=x86_64-unknown-linux-gnu -ffreestanding -w
+
+echo "bindings: $(grep -c 'pub fn' "$here/src/bindings.rs") RM fns, $(grep -c 'pub fn' "$here/src/kms/bindings.rs") KMS fns, $(grep -c 'pub fn' "$here/src/uvm/bindings.rs") UVM fns"

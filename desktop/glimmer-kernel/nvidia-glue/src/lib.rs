@@ -27,6 +27,7 @@ pub mod kms;
 
 pub mod driver;
 pub mod rmapi;
+pub mod uvm;
 
 mod unimplemented;
 

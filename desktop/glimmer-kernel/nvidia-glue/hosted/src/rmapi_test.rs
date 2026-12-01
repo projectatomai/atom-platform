@@ -45,3 +45,14 @@ pub fn run() {
     drop(g);
     println!("rmapi: closed");
 }
+
+/// The unified-memory interface: a session needs no GPU.
+pub fn run_uvm() {
+    use nvidia_glue::uvm::bindings::*;
+    let mut s: nvgpuSessionHandle_t = core::ptr::null_mut();
+    let st = unsafe { rm_gpu_ops_create_session(core::ptr::null_mut(), &mut s) };
+    println!("uvm: create_session -> {st:#x}, session {:?}", s);
+    assert!(st == 0 && !s.is_null());
+    let st = unsafe { rm_gpu_ops_destroy_session(core::ptr::null_mut(), s) };
+    println!("uvm: destroy_session -> {st:#x}; GPUs with UUIDs: {}", nvidia_glue::uvm::gpu_uuids().len());
+}

@@ -104,7 +104,7 @@ fn main() {
     let r = nvidia_glue::driver::init();
     println!("driver::init -> {r:?} in {:?}", t.elapsed());
     { #[path = "kms_test.rs"] mod kms_test; kms_test::run(); }
-    { #[path = "rmapi_test.rs"] mod rmapi_test; rmapi_test::run(); }
+    { #[path = "rmapi_test.rs"] mod rmapi_test; rmapi_test::run(); rmapi_test::run_uvm(); }
     let ran = nvidia_glue::driver::poll();
     println!("poll ran {ran} deferred items");
     let missing = nvidia_glue::log::unimplemented_called();
