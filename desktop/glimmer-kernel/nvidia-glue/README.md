@@ -32,7 +32,14 @@ Pinned release: **620.70.06** ([`NVIDIA_VERSION`](NVIDIA_VERSION)). It must matc
 | Glue links against both cores | done: every import resolved |
 | RM core starts (`rm_init_rm`) on the glue | done, in the hosted test (20 ms) |
 | GPU probe and start path (`nv_state_t`, BARs, MSI, sysmem, DMA, firmware, `rm_init_adapter`) | written, needs the real GPU |
-| NVKMS modeset | after GSP |
+| Display core loads (`nvKmsModuleLoad`) on the glue | done, in the hosted test: every `nvkms_*` written |
+| NVKMS modeset on a GPU | after GSP |
+
+## Display core (KMS)
+
+`src/kms/` is nvidia-modeset-linux.c in Rust. `kms::load()` runs `nvKmsModuleLoad` under `nvkms_lock`, after `driver::init`; its RM calls (`nvkms_call_rm`) go straight to nv-kernel.o's `rm_kernel_rmapi_op`. `kms::kapi_functions()` returns the kapi function table nvidia-drm uses on Linux (allocate a device per GPU, displays, modes, surfaces, flips) for the compositor.
+
+The probe code registers each GPU with `kms::register_gpu(kms::Gpu { gpu_id, pci, os_device, is_soc_display, open, close })`, where `open`/`close` are Linux's `nvidia_dev_get`/`nvidia_dev_put`; `kms::unregister_gpu` removes one. NVKMS timers and kapi event callbacks run from `poll()`, timer callbacks holding `nvkms_lock` as on Linux. Module parameters have Linux's defaults. There is no /dev/nvidia-modeset (all clients go through kapi), and no backlight class, extcon or Tegra syncpoints, so those hooks behave as on a Linux kernel built without them.
 
 ## Build and test
 

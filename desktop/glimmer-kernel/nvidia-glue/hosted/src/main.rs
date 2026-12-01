@@ -103,6 +103,7 @@ fn main() {
     let t = Instant::now();
     let r = nvidia_glue::driver::init();
     println!("driver::init -> {r:?} in {:?}", t.elapsed());
+    { #[path = "kms_test.rs"] mod kms_test; kms_test::run(); }
     let ran = nvidia_glue::driver::poll();
     println!("poll ran {ran} deferred items");
     let missing = nvidia_glue::log::unimplemented_called();
