@@ -304,7 +304,11 @@ pub fn init(devs: &[PciDevice]) -> Vec<String> {
     if st.ctrls.is_empty() {
         log!("storage: no NVMe controllers");
     }
+    let test = st.ctrls.iter().any(|c| c.serial.starts_with("GLIMMERTEST"));
     *STATE.lock() = Some(Arc::new(st));
+    if test {
+        selftest(&mut lines);
+    }
     lines
 }
 
@@ -388,4 +392,171 @@ pub fn write_file(path: &str, data: &[u8]) -> Result<(), Error> {
             Fs::Ext4(_) => Err(Error::Refused(String::from("ext4 is mounted read-only"))),
         }
     })
+}
+
+// ------------------------------------------------------------ VM self-test
+
+fn tree(path: &str, depth: usize, budget: &mut usize) {
+    let ents = match list_dir(path) {
+        Ok(e) => e,
+        Err(e) => {
+            log!("storage test: list {}: {}", path, e);
+            return;
+        }
+    };
+    let pad = "  ".repeat(depth + 1);
+    let shown = ents.len().min(12);
+    for e in &ents[..shown] {
+        if *budget == 0 {
+            return;
+        }
+        *budget -= 1;
+        if e.is_dir {
+            log!("storage test: {}{}/", pad, e.name);
+            if depth < 4 {
+                let sep = if path.ends_with('/') { "" } else { "/" };
+                tree(&format!("{}{}{}", path, sep, e.name), depth + 1, budget);
+            }
+        } else {
+            log!("storage test: {}{}  ({} bytes)", pad, e.name, e.size);
+        }
+    }
+    if ents.len() > shown {
+        log!("storage test: {}... {} entries in total", pad, ents.len());
+    }
+}
+
+fn show_text(path: &str) {
+    match read_file(path) {
+        Ok(d) => {
+            let s = String::from_utf8_lossy(&d);
+            log!("storage test: {} ({} bytes, crc32 {:08x}): \"{}\"", path, d.len(), crc32(&d), s.trim_end().replace('\n', "\\n"));
+        }
+        Err(e) => log!("storage test: read {}: {}", path, e),
+    }
+}
+
+fn check(what: &str, ok: bool, lines: &mut Vec<String>, pass: &mut u32, fail: &mut u32) {
+    if ok {
+        *pass += 1;
+        log!("storage test: PASS {}", what);
+    } else {
+        *fail += 1;
+        log!("storage test: FAIL {}", what);
+        lines.push(format!("storage test FAIL: {}", what));
+    }
+}
+
+/// Runs only when a controller's serial starts with GLIMMERTEST (the VM
+/// test drives), so a real disk is never written by a test.
+fn selftest(lines: &mut Vec<String>) {
+    let (mut pass, mut fail) = (0u32, 0u32);
+    let t0 = crate::drivers::hal::now_ms();
+    log!("storage test: ---- begin (test drive detected) ----");
+    let mut budget = 80;
+    log!("storage test: tree of esp:/");
+    tree("esp:/", 0, &mut budget);
+    let mut budget = 60;
+    log!("storage test: tree of linux:/");
+    tree("linux:/", 0, &mut budget);
+    show_text("esp:/README.TXT");
+    show_text("esp:/docs/Notes about the Glimmer kernel/A file with a rather long name.txt");
+    show_text("linux:/hello.txt");
+    show_text("linux:/etc/os-release");
+    show_text("linux:/deep/a/b/c/d/file.txt");
+    if list_dir("linux1:/").is_ok() {
+        show_text("linux1:/where.txt");
+    }
+
+    // Host-computed CRC-32s, written by the image builder.
+    if let Ok(exp) = read_file("esp:/expected.txt") {
+        for l in String::from_utf8_lossy(&exp).lines() {
+            let mut it = l.split_whitespace();
+            let (Some(p), Some(c), Some(sz)) = (it.next(), it.next(), it.next()) else { continue };
+            let t = crate::drivers::hal::now_ms();
+            match file_crc32(p) {
+                Ok((n, crc)) => {
+                    let ok = format!("{:08x}", crc) == c && format!("{}", n) == sz;
+                    log!("storage test: crc32 {} = {:08x}, {} bytes, {} ms (host says {} {} bytes)", p, crc, n, crate::drivers::hal::now_ms() - t, c, sz);
+                    check(&format!("crc32 of {} matches the host", p), ok, lines, &mut pass, &mut fail);
+                }
+                Err(e) => check(&format!("crc32 of {}: {}", p, e), false, lines, &mut pass, &mut fail),
+            }
+        }
+    }
+
+    // Writes inside \EFI\GLIMMER\.
+    let msg = b"Hello from the Glimmer kernel: written over NVMe into \\EFI\\GLIMMER\\test.txt\n";
+    let r = write_file("\\EFI\\GLIMMER\\test.txt", msg);
+    check(&format!("write \\EFI\\GLIMMER\\test.txt ({:?})", r.as_ref().err().map(|e| format!("{}", e))), r.is_ok(), lines, &mut pass, &mut fail);
+    let back = read_file("\\EFI\\GLIMMER\\test.txt");
+    check("read back \\EFI\\GLIMMER\\test.txt", back.as_deref().ok() == Some(&msg[..]), lines, &mut pass, &mut fail);
+    let big: Vec<u8> = (0..300_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+    let p = "esp:/EFI/GLIMMER/Logs/Boot log written by Glimmer.bin";
+    let r = write_file(p, &big);
+    check(&format!("write {} ({} bytes, {:?})", p, big.len(), r.as_ref().err().map(|e| format!("{}", e))), r.is_ok(), lines, &mut pass, &mut fail);
+    let c = file_crc32(p);
+    log!("storage test: {} crc32 written {:08x}, read back {:?}", p, crc32(&big), c.as_ref().map(|(n, c)| format!("{:08x} ({} bytes)", c, n)).ok());
+    check("read back the 300000-byte file", c.ok() == Some((big.len() as u64, crc32(&big))), lines, &mut pass, &mut fail);
+    let small = b"overwritten: shorter content\n";
+    let r = write_file(p, small);
+    check("overwrite it with a shorter file", r.is_ok() && read_file(p).ok().as_deref() == Some(&small[..]), lines, &mut pass, &mut fail);
+    let r = write_file(p, &big[..70_000]);
+    check("overwrite it again (70000 bytes)", r.is_ok() && file_crc32(p).ok() == Some((70_000, crc32(&big[..70_000]))), lines, &mut pass, &mut fail);
+    if let Ok(l) = list_dir("esp:/EFI/GLIMMER") {
+        for e in l {
+            log!("storage test:   \\EFI\\GLIMMER\\{}{} ({} bytes)", e.name, if e.is_dir { "\\" } else { "" }, e.size);
+        }
+    }
+
+    // Writes that must be refused.
+    let r = write_file("\\EFI\\BOOT\\evil.txt", b"x");
+    check("API refuses \\EFI\\BOOT\\evil.txt", matches!(r, Err(Error::Refused(_))), lines, &mut pass, &mut fail);
+    if let Ok(s) = state() {
+        for v in s.volumes.iter().filter(|v| v.is_esp) {
+            if let Fs::Fat(f) = &v.fs {
+                // Straight to the FAT layer, past the API check: the block layer must refuse.
+                for p in ["/EFI/BOOT/evil.txt", "/evil.txt", "/EFI/evil.txt"] {
+                    let r = f.write_file(p, b"must not land on disk");
+                    check(&format!("block layer refuses FAT write to {} ({:?})", p, r.as_ref().err().map(|e| format!("{}", e))), matches!(r, Err(Error::Refused(_))), lines, &mut pass, &mut fail);
+                }
+                let gone = f.list("/EFI/BOOT").map(|l| !l.iter().any(|e| e.name == "evil.txt")).unwrap_or(false)
+                    && f.list("/").map(|l| !l.iter().any(|e| e.name == "evil.txt")).unwrap_or(false);
+                check("no evil.txt anywhere after the refusals", gone, lines, &mut pass, &mut fail);
+            }
+            let blk = vec![0u8; v.part.block_size()];
+            let r = v.part.write_blocks(0, &blk);
+            check("block layer refuses the ESP boot sector", matches!(r, Err(Error::Refused(_))), lines, &mut pass, &mut fail);
+        }
+        for v in s.volumes.iter().filter(|v| matches!(v.fs, Fs::Ext4(_))) {
+            let blk = vec![0u8; v.part.block_size()];
+            let r = v.part.write_blocks(2, &blk);
+            check(&format!("block layer refuses ext4 partition {}", v.part.name), matches!(r, Err(Error::Refused(_))), lines, &mut pass, &mut fail);
+        }
+        let r = write_file("linux:/hello.txt", b"x");
+        check("API refuses writes to ext4", matches!(r, Err(Error::Refused(_))), lines, &mut pass, &mut fail);
+        for ns in &s.namespaces {
+            let blk = vec![0u8; ns.block_size];
+            let r = ns.write_blocks(0, &blk);
+            check(&format!("whole-disk write to {} refused", ns.name), matches!(r, Err(Error::Refused(_))), lines, &mut pass, &mut fail);
+        }
+        if let Some(ns) = s.namespaces.first() {
+            let r = ns.ctrl.read_nsid(0x7777);
+            check(&format!("NVMe error status decoded for a bad namespace ({:?})", r.as_ref().err().map(|e| format!("{}", e))), matches!(r, Err(Error::Device(_))), lines, &mut pass, &mut fail);
+            let mut b = vec![0u8; ns.block_size];
+            check("controller still works after the error", ns.read_blocks(0, &mut b).is_ok(), lines, &mut pass, &mut fail);
+        }
+        // Glimmer-type partitions: whole partition writable.
+        for p in s.parts.iter().filter(|p| p.policy_name().starts_with("writable (Glimmer")) {
+            let bs = p.block_size();
+            let n = (64 << 10) / bs;
+            let data: Vec<u8> = (0..n * bs).map(|i| (i as u8) ^ 0x5a).collect();
+            let r = p.write_blocks(1, &data).and_then(|_| p.flush());
+            let mut back = vec![0u8; n * bs];
+            let ok = r.is_ok() && p.read_blocks(1, &mut back).is_ok() && back == data;
+            check(&format!("write+flush+read 64 KiB on Glimmer partition {} ({} B blocks)", p.name, bs), ok, lines, &mut pass, &mut fail);
+        }
+    }
+    log!("storage test: ---- end: {} passed, {} failed, {} ms ----", pass, fail, crate::drivers::hal::now_ms() - t0);
+    lines.push(format!("storage self-test: {} passed, {} failed", pass, fail));
 }
