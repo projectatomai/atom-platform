@@ -68,14 +68,14 @@ def build_bundle(repo, commit, generation, key):
         return signature + body
 
 
-def watch(args, generation, timeout=300):
+def watch(args, generation, before, timeout=300):
     marks = (f"UPDATE_PROMOTED: generation {generation}", f"UPDATE_ROLLED_BACK: generation {generation}", "UPDATE_REJECTED")
     start = time.time()
     while time.time() - start < timeout:
         time.sleep(5)
         status = ssh(args, "status").stdout.decode(errors="replace")
         for line in status.splitlines():
-            if line.startswith("update_log:") and any(m in line for m in marks):
+            if line.startswith("update_log:") and line not in before and any(m in line for m in marks):
                 return line.removeprefix("update_log: "), status
     return "TIMEOUT", ""
 
@@ -99,7 +99,7 @@ def main():
         generation = int(path.stem.rsplit("-", 1)[1])
     before = ssh(args, "status").stdout.decode(errors="replace")
     staged = ssh(args, "stage-update", stdin=bundle)
-    outcome, after = watch(args, generation)
+    outcome, after = watch(args, generation, before.splitlines())
     boot = lambda s: next((w for w in s.split() if w.startswith("boot_id=")), "?")
     ledger(args, action=args.cmd, generation=generation, bundle=str(path), staged=staged.stdout.decode().strip(),
            outcome=outcome, boot_id_before=boot(before), boot_id_after=boot(after))
