@@ -85,6 +85,53 @@ libcuda opens `/dev/nvidia-uvm` during `cuInit` and fails without it. Linux's nv
 
 Managed memory (GPU page faults and migration) is left out of the first version; it needs the GPU's replayable-fault buffer and is rarely needed for inference.
 
+### How our UVM drives the GPU
+
+`linux-abi/src/uvm.rs` (`UvmLite<G: GpuOps>`) follows nvidia-uvm 620.70.06's RM flow call for call. `GpuOps` is the set of `nvUvmInterface*` calls it makes, and `linux-abi/src/uvm_rm.rs` (`RmGpuOps`, feature `nvidia`) implements them with nvidia-glue's `rm_gpu_ops_*`:
+
+- **REGISTER_GPU** (`uvm_gpu.c`): `open_gpu_by_uuid` (nvidia_dev_get_uuid), `get_gpu_info` with the caller's hClient/hSmcPartRef, `device_create`, `query_caps`. Then UVM's own `address_space_create(0, 128 TiB)` and one copy-engine channel: first usable CE from `query_ces_caps`, `tsg_allocate` + `channel_allocate` (1024 entries, GPFIFO/GPPUT in vidmem as on x86), and a sysmem pushbuffer from `memory_alloc_sys` + `memory_cpu_map`. The init push sets the CE class on subchannel 0 and GP100_UVM_SW (0xc076) on subchannel 5. Only GMMU v2 hosts are accepted (Turing C46F, Ampere/Ada C56F). Hopper and later use MMU v3 and get NOT_SUPPORTED.
+- **REGISTER_GPU_VASPACE** (`uvm_va_space.c`): `dup_address_space` (big page size must be 64K), a new zeroed 4K vidmem root, then `set_page_directory(root, 4 entries, vidmem, no PASID)`. RM moves its PDEs into our root. From here on UVM writes every PDE and PTE in that VA space. RM's NOT_SUPPORTED becomes INVALID_DEVICE. Teardown order: unset_page_directory, free tables, address_space_destroy.
+- **Page tables** (`uvm_mmu.c`, `uvm_pte_batch.c`, `uvm_tlb_batch.c`): GMMU v2 format, vidmem, one contiguous `memory_alloc_fb` per table (physical address from `gpuPhysOffset`). Writes go through the CE as pushes:
+  1. memset_8 clears new tables.
+  2. WFI + membar GPU.
+  3. PTE writes are inline data copied by the CE to the physical address. PDEs are written last, bottom-up.
+  4. WFI + membar GPU, then a host `MMU_TLB_INVALIDATE` of all levels for the PDB. A map is an upgrade and uses membar NONE; an unmap is a downgrade and uses membar SYS.
+  5. A CE semaphore release (with flush) that the CPU polls. The doorbell is `uvm_hal_turing_host_write_gpu_put`: dummy BAR1 read, GPPUT, wmb, then the work-submit token.
+- **MAP_EXTERNAL_ALLOCATION** (`uvm_map_external.c`): `dup_memory`. Page size is the largest of 2M/64K/4K that divides the allocation's page size, VA, length and offset. 2M falls back to 64K if that PD0 slot already has page tables. `get_external_alloc_ptes` returns the PTEs, already formatted by RM, and we copy them in. Older mappings that overlap are split. A split that would cut through a larger page gives INVALID_ADDRESS. offset+length past the allocation gives INVALID_OFFSET. UNMAP_EXTERNAL and FREE clear the PTEs and drop the dup at the last reference.
+- **REGISTER_CHANNEL** (`uvm_user_channel.c`): this changed. It used to only record the channel. Now it does what nvidia-uvm does:
+  1. `retain_channel`.
+  2. Place each resource (instance block buffers, etc.) inside the caller's [base, base+length), largest alignment first. Resources are shared within a TSG.
+  3. Map each one with `get_channel_resource_ptes`.
+  4. `bind_channel_resources`.
+
+  End at or above 2^40 gives OUT_OF_RANGE; registering the same channel twice gives INVALID_CHANNEL. UNREGISTER_CHANNEL runs `stop_channel` (if bound), drops the ranges (unmapping when the TSG's last user goes), then `release_channel`.
+- rmCtrlFd is not checked, the same as nvidia-uvm. So no fd resolution and no `nvdev.rs` change.
+
+Simplifications compared with nvidia-uvm:
+- Tables live until the VA space is unregistered; empty ones are not freed.
+- Every invalidate is `tlb_invalidate_all` rather than a targeted VA invalidate.
+- No PMA sub-allocation.
+- No L2 invalidate at unmap, so `bNeedL2InvalidateAtUnmap` is ignored.
+- UVM's internal VA space stays RM-managed, because we need no flat vidmem mapping.
+- Each commit waits for the GPU; there are no trackers.
+- The wait is bounded by a spin count (TIMEOUT); the error notifier is checked for RC.
+- SMC partitions get NOT_SUPPORTED.
+
+**Verified (host, no GPU):**
+- `cargo test -p linux-abi --target x86_64-unknown-linux-gnu` passes 29 tests. They drive the ioctl flow (register, cuMemAlloc-style map/split/unmap/free, channel registration and TSG sharing, close teardown) against a fake GPU that runs the page-table ops and walks the tables like the GMMU.
+- Further tests check PTE/PDE bits against dev_mmu.h, and host/CE method words against clc56f.h / clc7b5.h.
+- `cargo build -p linux-abi --features nvidia --target x86_64-unknown-none` builds `RmGpuOps` against nvidia-glue's bindgen signatures.
+- `glimmer-kernel` still builds.
+
+**Unproven (needs the 4090):** every hardware effect. In particular:
+- the CE writes and the TLB invalidate taking effect;
+- the doorbell sequence;
+- RM accepting our root in `set_page_directory`;
+- `gpuPhysOffset` being the physical address for contiguous `memory_alloc_fb`;
+- `memory_cpu_map` working in nvidia-glue;
+- the GP100_UVM_SW object existing on our RM build;
+- `bind_channel_resources` matching resources by id when they are passed in alignment order.
+
 ## What the process core must provide
 
 The `linux_abi::ProcessCore` trait is the whole contract: user memory copy with fault checks; map/unmap/protect at fixed or hinted addresses with anonymous or physical backing and WB/WC/UC caching; brk; FS base per thread; threads with TLS, set/clear-tid; futex wait/wake with timeout; sleep and yield; signals to a thread; pid/tid; monotonic and wall time; CPU count. The SYSCALL entry calls `Linux::syscall(rax, [rdi, rsi, rdx, r10, r8, r9])`.
@@ -93,6 +140,6 @@ The `linux_abi::ProcessCore` trait is the whole contract: user memory copy with 
 
 1. Process core implements `ProcessCore`; boot a static then a dynamic glibc program (`/bin/true`, then `hello`) from the boot image.
 2. `nvidia-glue` lands; bind `NvRm` to `RmFile::open` / `rm_ioctl` / `rm_mmap_info`.
-3. Our UVM (table above).
+3. Our UVM (table above). The RM flow is written and tested on the host (see "How our UVM drives the GPU"). Still to do: the kernel creates `linux_abi::uvm_rm::new_uvm()` for `/dev/nvidia-uvm`, turns on linux-abi's `nvidia` feature, and we verify it on hardware.
 4. `cuInit` → `cuDeviceGetName` → `cuMemAlloc` → `cuLaunchKernel` on Gojira's 4090 under our kernel.
 5. A model runs (llama.cpp CUDA build).
