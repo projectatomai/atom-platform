@@ -15,8 +15,22 @@ pub struct Golden {
 }
 
 impl Golden {
+    /// The 620.70.06 table (the crate's main ABI).
     pub fn load() -> Golden {
-        let text = include_str!("../data/rm-abi.txt");
+        Golden::parse(include_str!("../data/rm-abi.txt"))
+    }
+
+    /// The 595.91.07 table (Gojira's Ubuntu driver).
+    pub fn load_595() -> Golden {
+        Golden::parse(include_str!("../data/rm-abi-595.91.07.txt"))
+    }
+
+    /// The table for a driver release string.
+    pub fn for_version(v: &str) -> Golden {
+        if v.starts_with("595.") { Golden::load_595() } else { Golden::load() }
+    }
+
+    pub fn parse(text: &str) -> Golden {
         let mut g =
             Golden { sizes: HashMap::new(), offsets: HashMap::new(), consts: HashMap::new(), fields: HashMap::new() };
         for line in text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()) {

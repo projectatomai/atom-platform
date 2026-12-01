@@ -22,7 +22,7 @@
 use crate::error::{Error, Result};
 use crate::rm::escape::*;
 use crate::rm::nvos::*;
-use crate::rm::{NvHandle, Pod, RM_VERSION, classes, cstr, set_cstr};
+use crate::rm::{Abi, NvHandle, Pod, SUPPORTED_VERSIONS, classes, cstr, set_cstr};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::mem::size_of;
@@ -86,13 +86,14 @@ pub struct CpuMapping {
     pub(crate) slot: usize,
 }
 
-/// What to do when the driver is not exactly [`RM_VERSION`].
+/// What to do when the driver is not exactly one of the releases in [`Abi::ALL`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VersionPolicy {
-    /// Require the exact release (strict `NV_ESC_CHECK_VERSION_STR`).
+    /// Require an exact supported release (strict `NV_ESC_CHECK_VERSION_STR`).
     Exact,
-    /// Accept any driver with the same major version (relaxed check). The
-    /// ABI structs were only verified for [`RM_VERSION`]; use for experiments.
+    /// Accept a driver with the same major version as a supported release
+    /// (relaxed check) and use that release's ABI. The ABI structs were only
+    /// verified for the exact releases; use for experiments.
     SameMajor,
 }
 
@@ -102,6 +103,8 @@ pub trait RmBackend {
     fn client(&self) -> NvHandle;
     /// The driver version string the RM reported.
     fn driver_version(&self) -> &str;
+    /// The RM ABI selected for that driver.
+    fn abi(&self) -> Abi;
     /// Lists GPUs (`NV_ESC_CARD_INFO`).
     fn card_info(&mut self) -> Result<Vec<CardInfo>>;
     /// Opens and registers the GPU node for `minor` (needed before NV01_DEVICE_0 alloc).
@@ -183,6 +186,7 @@ pub struct RmClient<E: Escape> {
     gpu: Option<(u32, E::File)>,
     client: NvHandle,
     version: String,
+    abi: Abi,
     /// Files that carry live CPU mappings (one per mapping: the RM keeps one mmap context per file).
     map_files: Vec<Option<E::File>>,
 }
@@ -191,9 +195,16 @@ impl<E: Escape> RmClient<E> {
     /// Opens the control node, checks the RM version and allocates a root client.
     pub fn open(mut esc: E, policy: VersionPolicy) -> Result<Self> {
         let ctl = esc.open(None)?;
-        let mut me =
-            RmClient { esc, ctl: Some(ctl), gpu: None, client: 0, version: String::new(), map_files: Vec::new() };
-        me.version = me.check_version(policy)?;
+        let mut me = RmClient {
+            esc,
+            ctl: Some(ctl),
+            gpu: None,
+            client: 0,
+            version: String::new(),
+            abi: Abi::R620_70_06,
+            map_files: Vec::new(),
+        };
+        (me.version, me.abi) = me.check_version(policy)?;
         // Root client: hRoot = parent = new = 0, no params; the RM returns the handle.
         let mut p = NVOS21_PARAMETERS {
             hRoot: 0,
@@ -229,29 +240,30 @@ impl<E: Escape> RmClient<E> {
         self.esc.escape(ctl, nr, args)
     }
 
-    fn check_version(&mut self, policy: VersionPolicy) -> Result<String> {
+    /// Asks the driver for its version (query), selects the matching [`Abi`],
+    /// then runs the strict (or, under [`VersionPolicy::SameMajor`], relaxed)
+    /// check with that release's string.
+    fn check_version(&mut self, policy: VersionPolicy) -> Result<(String, Abi)> {
         let mut q = nv_ioctl_rm_api_version_t { cmd: NV_RM_API_VERSION_CMD_QUERY, reply: 0, versionString: [0; 64] };
         self.ctl_escape(NV_ESC_CHECK_VERSION_STR, q.as_bytes_mut())?;
         let found = String::from(cstr(&q.versionString));
-        let cmd = if found == RM_VERSION {
-            NV_RM_API_VERSION_CMD_STRICT
-        } else {
-            match policy {
-                VersionPolicy::Exact => {
-                    return Err(Error::VersionMismatch { expected: RM_VERSION, found });
-                }
-                VersionPolicy::SameMajor => NV_RM_API_VERSION_CMD_RELAXED,
-            }
+        let mismatch = |found: String| Error::VersionMismatch { expected: SUPPORTED_VERSIONS, found };
+        let (abi, cmd) = match (Abi::from_version(&found), policy) {
+            (Some(a), _) => (a, NV_RM_API_VERSION_CMD_STRICT),
+            (None, VersionPolicy::SameMajor) => match Abi::same_major(&found) {
+                Some(a) => (a, NV_RM_API_VERSION_CMD_RELAXED),
+                None => return Err(mismatch(found)),
+            },
+            (None, VersionPolicy::Exact) => return Err(mismatch(found)),
         };
         let mut c = nv_ioctl_rm_api_version_t { cmd, reply: 0, versionString: [0; 64] };
-        set_cstr(&mut c.versionString, RM_VERSION);
+        set_cstr(&mut c.versionString, abi.version());
         // The Linux escape returns -EINVAL when the check fails.
-        self.ctl_escape(NV_ESC_CHECK_VERSION_STR, c.as_bytes_mut())
-            .map_err(|_| Error::VersionMismatch { expected: RM_VERSION, found: found.clone() })?;
+        self.ctl_escape(NV_ESC_CHECK_VERSION_STR, c.as_bytes_mut()).map_err(|_| mismatch(found.clone()))?;
         if c.reply != NV_RM_API_VERSION_REPLY_RECOGNIZED {
-            return Err(Error::VersionMismatch { expected: RM_VERSION, found });
+            return Err(mismatch(found));
         }
-        Ok(found)
+        Ok((found, abi))
     }
 
     fn open_registered(&mut self, minor: u32) -> Result<E::File> {
@@ -290,6 +302,10 @@ impl<E: Escape> RmBackend for RmClient<E> {
 
     fn driver_version(&self) -> &str {
         &self.version
+    }
+
+    fn abi(&self) -> Abi {
+        self.abi
     }
 
     fn card_info(&mut self) -> Result<Vec<CardInfo>> {

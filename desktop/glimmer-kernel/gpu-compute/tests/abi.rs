@@ -1,12 +1,14 @@
 //! Every size, offset, constant and bit field in tests/data/rm-abi.txt (gcc
-//! against the real 620.70.06 headers) must match the Rust definitions, and
-//! every entry in that file must be covered here.
+//! against the real 620.70.06 headers) and tests/data/rm-abi-595.91.07.txt
+//! (the 595.91.07 headers) must match the Rust definitions for that ABI, and
+//! every entry in each file must be covered here.
 
 mod common;
 
 use common::Golden;
 use gpu_compute::gpu::pushbuf as pb;
 use gpu_compute::gpu::qmd;
+use gpu_compute::rm::Abi;
 use gpu_compute::rm::classes::*;
 use gpu_compute::rm::ctrl::*;
 use gpu_compute::rm::escape::*;
@@ -66,15 +68,32 @@ macro_rules! fields { ($c:ident; $($k:ident),* $(,)?) => { $( $c.field(stringify
 
 #[test]
 fn rm_abi_matches_620_70_06_headers() {
-    let mut c = Check { g: Golden::load(), seen: HashSet::new(), errors: Vec::new() };
+    check(Golden::load(), Abi::R620_70_06);
+}
+
+#[test]
+fn rm_abi_matches_595_91_07_headers() {
+    check(Golden::load_595(), Abi::R595_91_07);
+}
+
+#[test]
+fn abi_versions() {
+    assert_eq!(Abi::from_version("620.70.06"), Some(Abi::R620_70_06));
+    assert_eq!(Abi::from_version("595.91.07"), Some(Abi::R595_91_07));
+    assert_eq!(Abi::from_version("595.91.08"), None);
+    assert_eq!(Abi::same_major("595.58.03"), Some(Abi::R595_91_07));
+    assert_eq!(Abi::same_major("580.1.2"), None);
+}
+
+fn check(g: Golden, abi: Abi) {
+    let mut c = Check { g, seen: HashSet::new(), errors: Vec::new() };
 
     sizes!(c; nv_ioctl_xfer_t, nv_pci_info_t, nv_ioctl_card_info_t, nv_ioctl_rm_api_version_t, nv_ioctl_register_fd_t,
         nv_ioctl_nvos02_parameters_with_fd, nv_ioctl_nvos33_parameters_with_fd,
         NVOS00_PARAMETERS, NVOS02_PARAMETERS, NVOS21_PARAMETERS, NVOS64_PARAMETERS, NVOS33_PARAMETERS,
         NVOS34_PARAMETERS, NVOS46_PARAMETERS, NVOS47_PARAMETERS, NVOS54_PARAMETERS, NVOS55_PARAMETERS,
-        NV_MEMORY_ALLOCATION_PARAMS, NV_VASPACE_ALLOCATION_PARAMETERS, NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS,
-        NV_CTXSHARE_ALLOCATION_PARAMETERS, NV0000_ALLOC_PARAMETERS, NV0080_ALLOC_PARAMETERS, NV2080_ALLOC_PARAMETERS,
-        NV_MEMORY_VIRTUAL_ALLOCATION_PARAMS, NV83DE_ALLOC_PARAMETERS, NV_MEMORY_DESC_PARAMS, NV_CHANNEL_ALLOC_PARAMS,
+        NV_MEMORY_ALLOCATION_PARAMS, NV_VASPACE_ALLOCATION_PARAMETERS, NV0000_ALLOC_PARAMETERS, NV0080_ALLOC_PARAMETERS, NV2080_ALLOC_PARAMETERS,
+        NV_MEMORY_VIRTUAL_ALLOCATION_PARAMS, NV83DE_ALLOC_PARAMETERS, NV_MEMORY_DESC_PARAMS,
         NV0000_CTRL_SYSTEM_GET_BUILD_VERSION_V2_PARAMS, NV0000_CTRL_GPU_GET_ATTACHED_IDS_PARAMS,
         NV0000_CTRL_GPU_GET_ID_INFO_V2_PARAMS, NV0080_CTRL_GPU_GET_CLASSLIST_V2_PARAMS,
         NV2080_CTRL_GPU_GET_NAME_STRING_PARAMS, NV2080_CTRL_GPU_GET_GID_INFO_PARAMS, NV2080_CTRL_GR_INFO,
@@ -100,16 +119,11 @@ fn rm_abi_matches_620_70_06_headers() {
     offs!(c; NV_MEMORY_ALLOCATION_PARAMS: attr, attr2, format, rangeLo, size, alignment, offset, limit, address,
         ctagOffset, hVASpace, tag, numaNode);
     offs!(c; NV_VASPACE_ALLOCATION_PARAMETERS: vaSize, bigPageSize, vaBase, pasid);
-    offs!(c; NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS: engineType, bIsCallingContextVgpuPlugin, internalFlags);
-    offs!(c; NV_CTXSHARE_ALLOCATION_PARAMETERS: subctxId);
     offs!(c; NV0000_ALLOC_PARAMETERS: processName, pOsPidInfo);
     offs!(c; NV0080_ALLOC_PARAMETERS: flags, vaSpaceSize, vaMode);
     offs!(c; NV_MEMORY_VIRTUAL_ALLOCATION_PARAMS: limit, hVASpace);
     offs!(c; NV83DE_ALLOC_PARAMETERS: hClass3dObject);
     offs!(c; NV_MEMORY_DESC_PARAMS: addressSpace);
-    offs!(c; NV_CHANNEL_ALLOC_PARAMS: gpFifoOffset, gpFifoEntries, hContextShare, hVASpace, hUserdMemory, userdOffset,
-        engineType, hObjectEccError, instanceMem, hPhysChannelGroup, errorNotifierMem, ProcessID, encryptIv, hmacNonce,
-        tpcConfigID);
     offs!(c; NV0000_CTRL_SYSTEM_GET_BUILD_VERSION_V2_PARAMS: changelistNumber);
     offs!(c; NV0000_CTRL_GPU_GET_ID_INFO_V2_PARAMS: deviceInstance, numaId);
     offs!(c; NV2080_CTRL_GPU_GET_GID_INFO_PARAMS: data);
@@ -148,9 +162,33 @@ fn rm_abi_matches_620_70_06_headers() {
         NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS_WRITE_BACK_YES, NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS_INVALIDATE_YES,
         NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS_FLUSH_MODE_FULL_CACHE, NV2080_GPU_CMD_GPU_GET_GID_FLAGS_FORMAT_BINARY,
         NV2080_ENGINE_TYPE_GRAPHICS, NV2080_ENGINE_TYPE_COPY0);
-    fields!(c; NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS_WRITE_BACK, NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS_INVALIDATE,
-        NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS_FLUSH_MODE, NV2080_GPU_CMD_GPU_GET_GID_FLAGS_FORMAT);
-    c.field("NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS_APERTURE", (2, 0));
+    fields!(c; NV2080_GPU_CMD_GPU_GET_GID_FLAGS_FORMAT);
+
+    // The structs and fields that differ between releases.
+    match abi {
+        Abi::R620_70_06 => {
+            sizes!(c; NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS, NV_CTXSHARE_ALLOCATION_PARAMETERS, NV_CHANNEL_ALLOC_PARAMS);
+            offs!(c; NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS: engineType, bIsCallingContextVgpuPlugin, internalFlags);
+            offs!(c; NV_CTXSHARE_ALLOCATION_PARAMETERS: subctxId);
+            offs!(c; NV_CHANNEL_ALLOC_PARAMS: gpFifoOffset, gpFifoEntries, hContextShare, hVASpace, hUserdMemory,
+                userdOffset, engineType, hObjectEccError, instanceMem, hPhysChannelGroup, errorNotifierMem, ProcessID,
+                encryptIv, hmacNonce, tpcConfigID);
+            fields!(c; NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS_WRITE_BACK, NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS_INVALIDATE,
+                NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS_FLUSH_MODE);
+            c.field("NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS_APERTURE", (2, 0));
+        }
+        Abi::R595_91_07 => {
+            use gpu_compute::rm::v595::*;
+            sizes!(c; NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS, NV_CTXSHARE_ALLOCATION_PARAMETERS, NV_CHANNEL_ALLOC_PARAMS);
+            offs!(c; NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS: engineType, bIsCallingContextVgpuPlugin);
+            offs!(c; NV_CTXSHARE_ALLOCATION_PARAMETERS: subctxId);
+            offs!(c; NV_CHANNEL_ALLOC_PARAMS: gpFifoOffset, gpFifoEntries, hContextShare, hVASpace, hUserdMemory,
+                userdOffset, engineType, hObjectEccError, instanceMem, hPhysChannelGroup, errorNotifierMem, ProcessID,
+                encryptIv, hmacNonce, tpcConfigID);
+            fields!(c; NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS_APERTURE, NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS_WRITE_BACK,
+                NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS_INVALIDATE, NV2080_CTRL_FB_FLUSH_GPU_CACHE_FLAGS_FLUSH_MODE);
+        }
+    }
 
     consts!(c; NV_DEVICE_ALLOCATION_VAMODE_OPTIONAL_MULTIPLE_VASPACES, NV_DEVICE_ALLOCATION_VAMODE_SINGLE_VASPACE,
         NV_VASPACE_ALLOCATION_FLAGS_NONE, NV_VASPACE_ALLOCATION_FLAGS_IS_EXTERNALLY_OWNED,
@@ -309,8 +347,8 @@ fn rm_abi_matches_620_70_06_headers() {
             .collect();
     let mut unchecked: Vec<_> = all.keys().filter(|k| !c.seen.contains(*k)).cloned().collect();
     unchecked.sort();
-    assert!(c.errors.is_empty(), "ABI mismatches:\n{}", c.errors.join("\n"));
-    assert!(unchecked.is_empty(), "golden entries not checked:\n{}", unchecked.join("\n"));
+    assert!(c.errors.is_empty(), "{abi:?} ABI mismatches:\n{}", c.errors.join("\n"));
+    assert!(unchecked.is_empty(), "{abi:?} golden entries not checked:\n{}", unchecked.join("\n"));
 }
 
 #[test]

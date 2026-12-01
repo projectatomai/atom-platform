@@ -35,7 +35,7 @@ use crate::rm::ctrl::*;
 use crate::rm::flags::*;
 use crate::rm::methods::*;
 use crate::rm::nvos::*;
-use crate::rm::{NvHandle, Pod, cstr, drf};
+use crate::rm::{Abi, NvHandle, Pod, cstr, drf, v595};
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ptr;
@@ -129,6 +129,8 @@ impl Buffer {
 pub struct GpuInfo {
     pub name: String,
     pub driver_version: String,
+    /// The RM ABI selected from the driver version.
+    pub abi: Option<Abi>,
     pub pci_device_id: u16,
     pub minor: u32,
     pub fb_size: u64,
@@ -239,7 +241,8 @@ fn pick(classes: &[u32], prefs: &[u32], what: &'static str) -> Result<u32> {
 impl<B: RmBackend> Gpu<B> {
     /// Full open sequence: card → device → subdevice → VA space → channels → objects.
     pub fn open(mut rm: B, opts: OpenOptions) -> Result<Self> {
-        let mut info = GpuInfo { driver_version: String::from(rm.driver_version()), ..Default::default() };
+        let mut info =
+            GpuInfo { driver_version: String::from(rm.driver_version()), abi: Some(rm.abi()), ..Default::default() };
 
         let cards = rm.card_info()?;
         let card = *cards.get(opts.index).ok_or(Error::NoDevice)?;
@@ -303,13 +306,27 @@ impl<B: RmBackend> Gpu<B> {
         let virtmem = rm.alloc_with(device, NV01_MEMORY_VIRTUAL, &mut vm)?;
 
         // Channel group (TSG) on the graphics/compute runlist + context share in our VA space.
-        let mut tsg_params = NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS::zeroed();
-        tsg_params.engineType = NV2080_ENGINE_TYPE_GRAPHICS;
-        let tsg = rm.alloc_with(device, KEPLER_CHANNEL_GROUP_A, &mut tsg_params)?;
-        let mut cs = NV_CTXSHARE_ALLOCATION_PARAMETERS::zeroed();
-        cs.hVASpace = vaspace;
-        cs.flags = drf(NV_CTXSHARE_ALLOCATION_FLAGS_SUBCONTEXT, NV_CTXSHARE_ALLOCATION_FLAGS_SUBCONTEXT_ASYNC);
-        let ctxshare = rm.alloc_with(tsg, FERMI_CONTEXT_SHARE_A, &mut cs)?;
+        // The structs differ between RM releases (see rm::v595); pick by the driver's ABI.
+        let abi = rm.abi();
+        let subctx = drf(NV_CTXSHARE_ALLOCATION_FLAGS_SUBCONTEXT, NV_CTXSHARE_ALLOCATION_FLAGS_SUBCONTEXT_ASYNC);
+        let (tsg, ctxshare) = match abi {
+            Abi::R620_70_06 => {
+                let mut t = NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS::zeroed();
+                t.engineType = NV2080_ENGINE_TYPE_GRAPHICS;
+                let tsg = rm.alloc_with(device, KEPLER_CHANNEL_GROUP_A, &mut t)?;
+                let mut cs = NV_CTXSHARE_ALLOCATION_PARAMETERS::zeroed();
+                (cs.hVASpace, cs.flags) = (vaspace, subctx);
+                (tsg, rm.alloc_with(tsg, FERMI_CONTEXT_SHARE_A, &mut cs)?)
+            }
+            Abi::R595_91_07 => {
+                let mut t = v595::NV_CHANNEL_GROUP_ALLOCATION_PARAMETERS::zeroed();
+                t.engineType = NV2080_ENGINE_TYPE_GRAPHICS;
+                let tsg = rm.alloc_with(device, KEPLER_CHANNEL_GROUP_A, &mut t)?;
+                let mut cs = v595::NV_CTXSHARE_ALLOCATION_PARAMETERS::zeroed();
+                (cs.hVASpace, cs.flags) = (vaspace, subctx);
+                (tsg, rm.alloc_with(tsg, FERMI_CONTEXT_SHARE_A, &mut cs)?)
+            }
+        };
 
         let mut mm = Mem { rm: &mut rm, device, virtmem, client };
         // Rings + USERD for both channels (CPU-visible, contiguous vidmem, as tinygrad).
@@ -325,15 +342,28 @@ impl<B: RmBackend> Gpu<B> {
             Channel { handle: 0, base: CHANNEL_REGION, put: 0, pending: 0, token: 0 },
         ];
         for ch in channels.iter_mut() {
-            let mut p = NV_CHANNEL_ALLOC_PARAMS::zeroed();
-            p.gpFifoOffset = chan_mem.gpu_va + ch.base;
-            p.gpFifoEntries = GPFIFO_ENTRIES;
-            p.hObjectError = notifier;
-            p.hObjectBuffer = chan_mem.mem;
-            p.hUserdMemory[0] = chan_mem.mem;
-            p.userdOffset[0] = ch.base + USERD_OFFSET;
-            p.hContextShare = ctxshare;
-            ch.handle = rm.alloc_with(tsg, info.gpfifo_class, &mut p)?;
+            macro_rules! fill {
+                ($p:ident) => {{
+                    $p.gpFifoOffset = chan_mem.gpu_va + ch.base;
+                    $p.gpFifoEntries = GPFIFO_ENTRIES;
+                    $p.hObjectError = notifier;
+                    $p.hObjectBuffer = chan_mem.mem;
+                    $p.hUserdMemory[0] = chan_mem.mem;
+                    $p.userdOffset[0] = ch.base + USERD_OFFSET;
+                    $p.hContextShare = ctxshare;
+                    rm.alloc_with(tsg, info.gpfifo_class, &mut $p)?
+                }};
+            }
+            ch.handle = match abi {
+                Abi::R620_70_06 => {
+                    let mut p = NV_CHANNEL_ALLOC_PARAMS::zeroed();
+                    fill!(p)
+                }
+                Abi::R595_91_07 => {
+                    let mut p = v595::NV_CHANNEL_ALLOC_PARAMS::zeroed();
+                    fill!(p)
+                }
+            };
         }
         let compute_obj = rm.alloc_noparams(channels[0].handle, info.compute_class)?;
         let copy_obj = rm.alloc_noparams(channels[1].handle, info.copy_class)?;

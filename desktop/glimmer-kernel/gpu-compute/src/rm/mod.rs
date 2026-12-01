@@ -24,9 +24,51 @@ pub mod flags;
 pub mod methods;
 pub mod nvos;
 pub mod status;
+pub mod v595;
 
-/// The open-gpu-kernel-modules release these definitions were taken from.
+/// The open-gpu-kernel-modules release the main definitions were taken from.
 pub const RM_VERSION: &str = "620.70.06";
+
+/// Which RM ABI the running driver speaks. Chosen at run time from the
+/// version string the driver reports (`NV_ESC_CHECK_VERSION_STR`); only the
+/// few structs listed in [`v595`] differ between the two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Abi {
+    /// open-gpu-kernel-modules 620.70.06 (the sibling modules).
+    R620_70_06,
+    /// open-gpu-kernel-modules 595.91.07 (Ubuntu's signed driver on Gojira); see [`v595`].
+    R595_91_07,
+}
+
+impl Abi {
+    /// Every ABI this crate implements, newest first.
+    pub const ALL: [Abi; 2] = [Abi::R620_70_06, Abi::R595_91_07];
+
+    /// The exact driver release string.
+    pub const fn version(self) -> &'static str {
+        match self {
+            Abi::R620_70_06 => RM_VERSION,
+            Abi::R595_91_07 => v595::RM_VERSION_595,
+        }
+    }
+
+    /// The ABI for an exact release string.
+    pub fn from_version(v: &str) -> Option<Abi> {
+        Abi::ALL.into_iter().find(|a| a.version() == v)
+    }
+
+    /// The ABI with the same major version as `v` (for relaxed checks).
+    pub fn same_major(v: &str) -> Option<Abi> {
+        fn major(s: &str) -> &str {
+            s.split('.').next().unwrap_or("")
+        }
+        let m = major(v);
+        Abi::ALL.into_iter().find(|a| !m.is_empty() && major(a.version()) == m)
+    }
+}
+
+/// Human-readable list of supported releases (for errors).
+pub const SUPPORTED_VERSIONS: &str = "620.70.06 or 595.91.07";
 
 /// An RM object handle (`NvHandle`).
 pub type NvHandle = u32;

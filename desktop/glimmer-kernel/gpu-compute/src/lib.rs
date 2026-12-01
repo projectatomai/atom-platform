@@ -4,7 +4,8 @@
 //! NVIDIA Resource Manager (RM) API alone, in the style of tinygrad's
 //! `ops_nv.py` (no libcuda, and unlike tinygrad no nvidia-uvm either).
 //!
-//! - [`rm`]: the RM ABI of open-gpu-kernel-modules 620.70.06 (escapes, NVOS
+//! - [`rm`]: the RM ABI of open-gpu-kernel-modules 620.70.06, plus the 595.91.07 variant
+//!   selected at run time ([`rm::Abi`]) (escapes, NVOS
 //!   parameter blocks, classes, controls, status codes), checked against the
 //!   real headers.
 //! - [`backend`]: the [`backend::Escape`] transport trait, the object-level
