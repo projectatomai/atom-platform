@@ -8,7 +8,7 @@ Tap two ATOM Communicators together to send Bitcoin from one person to the other
 
 - Communicator to Communicator only. A Communicator refuses NFC payment sessions with anything else: other phones, payment terminals, cards, tags, stickers and readers.
 - No tap-to-pay at stores, no card emulation, no reading payment requests from tags.
-- Bitcoin only, through the Glimmer OS wallet. Non-custodial: keys never leave the sending device.
+- Bitcoin only, through the Glimmer OS wallet. Non-custodial: keys never leave the person's own devices, and never go over NFC. Wallet backup and recovery: see wallet-recovery-2026-12-01.md.
 - People send; the device never spends on its own. Every payment needs the sender's review and a fresh biometric confirmation bound to that exact payment.
 
 ## How a tap works
