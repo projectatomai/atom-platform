@@ -4,6 +4,7 @@
 //! network and update drivers through `hal`).
 
 pub mod hal;
+pub mod input;
 pub mod nvidia;
 pub mod smp;
 pub mod update;

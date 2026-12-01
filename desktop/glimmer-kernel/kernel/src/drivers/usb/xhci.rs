@@ -126,6 +126,8 @@ pub struct IntEp {
     pub iface: u8,
     pub role: super::Role,
     pub errors: u32,
+    /// Last report (keyboards compare against it).
+    pub prev: [u8; 8],
 }
 
 /// One USB device the controller has a slot for.

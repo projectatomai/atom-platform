@@ -5,6 +5,8 @@
 //! `poll` (idle loop today, an MSI-X handler later) drains each event ring
 //! and services interrupt endpoints and port changes.
 
+pub mod hid;
+pub mod keymap;
 pub mod xhci;
 
 use crate::drivers::hal::{self, PciDevice};
@@ -409,6 +411,7 @@ fn setup_device(hc: &mut Xhci, slot: u8) -> Result<(), String> {
             iface: s.iface,
             role: s.role,
             errors: 0,
+            prev: [0; 8],
         });
     }
     {
@@ -422,9 +425,7 @@ fn setup_device(hc: &mut Xhci, slot: u8) -> Result<(), String> {
     hc.control(slot, 0x00, 9, cfg_value as u16, 0, 0, &[]).map_err(|c| format!("SET_CONFIGURATION failed (code {})", c))?;
 
     for s in &specs {
-        // Boot protocol, report only on change. Some mice stall SET_IDLE; fine.
-        let _ = hc.control(slot, 0x21, 0x0b, 0, s.iface as u16, 0, &[]);
-        let _ = hc.control(slot, 0x21, 0x0a, 0, s.iface as u16, 0, &[]);
+        hid::setup(hc, slot, s.iface, s.role == Role::Keyboard);
     }
 
     let d = hc.dev(slot).unwrap();
@@ -451,10 +452,18 @@ fn on_transfer(hc: &mut Xhci, e: XferEvt) {
             let ep = &mut d.eps[k];
             ep.errors = 0;
             let n = (ep.len as usize).saturating_sub(e.residual as usize);
-            let data: Vec<u8> = ep.buf.slice()[..n].to_vec();
-            let role = ep.role;
-            report(hc, e.slot, role, &data);
+            let data = &ep.buf.slice()[..n];
+            let leds = match ep.role {
+                Role::Keyboard => hid::keyboard(&mut ep.prev, data, &d.path),
+                Role::Mouse => {
+                    hid::mouse(data, &d.path);
+                    false
+                }
+            };
             hc.queue_int(e.slot, k);
+            if leds {
+                update_leds(hc);
+            }
         }
         26 | 27 => {} // stopped: we did that ourselves
         c => {
@@ -473,11 +482,14 @@ fn on_transfer(hc: &mut Xhci, e: XferEvt) {
     }
 }
 
-fn report(hc: &mut Xhci, slot: u8, role: Role, data: &[u8]) {
-    let path = hc.dev(slot).map(|d| d.path.clone()).unwrap_or_default();
-    let kind = match role {
-        Role::Keyboard => "keyboard",
-        Role::Mouse => "mouse",
-    };
-    log!("usb: port {} {} report {:02x?}", path, kind, data);
+/// Lock keys are shared: show them on every keyboard.
+fn update_leds(hc: &mut Xhci) {
+    let kbds: Vec<(u8, u8)> = hc
+        .devs
+        .iter()
+        .flat_map(|d| d.eps.iter().filter(|e| e.role == Role::Keyboard).map(move |e| (d.slot, e.iface)))
+        .collect();
+    for (slot, iface) in kbds {
+        hid::set_leds(hc, slot, iface);
+    }
 }
