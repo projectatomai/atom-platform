@@ -19,6 +19,7 @@ pub mod errno;
 pub mod fd;
 pub mod nvdev;
 pub mod sysno;
+pub mod uvm;
 pub mod syscall;
 pub mod vfs;
 
