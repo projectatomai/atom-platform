@@ -15,6 +15,7 @@ pub mod acpi;
 pub mod arch;
 pub mod drivers;
 pub mod pci;
+pub mod sched;
 pub mod ui;
 
 use alloc::format;
@@ -106,6 +107,9 @@ pub extern "sysv64" fn _start(info: &'static BootInfo) -> ! {
     }
 
     irq_self_test();
+    sched::init();
+    kapi::work::init();
+    sched_self_test();
     drivers::init(info, &devices);
 
     // Prove the timer interrupt is live before claiming boot is complete.
@@ -137,10 +141,7 @@ pub extern "sysv64" fn _start(info: &'static BootInfo) -> ! {
         log!("screen drawn");
     }
     log!("glimmer-kernel: boot complete");
-    loop {
-        drivers::poll();
-        arch::wait();
-    }
+    sched::idle(drivers::poll)
 }
 
 static SELF_TEST: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
@@ -160,6 +161,54 @@ fn irq_self_test() {
     let got = SELF_TEST.load(core::sync::atomic::Ordering::SeqCst);
     log!("irq: vector {} self-test {}", v, if got == 7 { "delivered" } else { "FAILED" });
     kapi::irq::free_vector(v);
+}
+
+static WQ: sched::WaitQueue = sched::WaitQueue::new();
+static FLAG: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// Two threads, a sleep, a wait queue, deferred work and a timer (one
+/// cancelled): the primitives drivers and the NVIDIA port build on.
+fn sched_self_test() {
+    use core::sync::atomic::Ordering::SeqCst;
+    fn spinner(_: usize) {
+        // Never yields: only preemption lets others run.
+        let end = kapi::time::now_ns() + 30_000_000;
+        while kapi::time::now_ns() < end {
+            core::hint::spin_loop();
+        }
+        FLAG.fetch_add(1, SeqCst);
+    }
+    fn waiter(_: usize) {
+        WQ.wait_while(|| FLAG.load(SeqCst) & 0x100 == 0);
+        FLAG.fetch_add(0x10, SeqCst);
+    }
+    fn waker(_: usize) {
+        sched::sleep_ms(20);
+        FLAG.fetch_add(0x100, SeqCst);
+        WQ.wake_all();
+    }
+    fn work(n: usize) {
+        FLAG.fetch_add(n, SeqCst);
+    }
+    sched::spawn("spinner", spinner, 0);
+    sched::spawn("waiter", waiter, 0);
+    sched::spawn("waker", waker, 0);
+    kapi::work::queue(work, 0x1000);
+    kapi::work::after(30_000_000, work, 0x10000);
+    let dead = kapi::work::after(40_000_000, work, 0x100000);
+    let cancelled = kapi::work::cancel(dead);
+    let t0 = kapi::time::now_ns();
+    while FLAG.load(SeqCst) != 0x11111 && kapi::time::now_ns() - t0 < 500_000_000 {
+        sched::sleep_ms(10);
+    }
+    let f = FLAG.load(SeqCst);
+    log!(
+        "sched: threads+preemption+wait queue+work+timers {} (flags {:#x}, cancel {}), {} ms",
+        if f == 0x11111 && cancelled { "OK" } else { "FAILED" },
+        f,
+        cancelled,
+        (kapi::time::now_ns() - t0) / 1_000_000
+    );
 }
 
 #[panic_handler]

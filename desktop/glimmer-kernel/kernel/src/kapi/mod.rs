@@ -8,6 +8,7 @@
 //! - `time`: monotonic clock, busy-wait sleeps, periodic tick
 //! - `sync`: `SpinLock` (interrupt-safe)
 //! - `uefi`: firmware variables and reset (runtime services)
+//! - `work`: deferred work and one-shot timers (sleepable callbacks)
 //! - `log!` / `console`: serial log, kept in memory for the interface
 
 pub mod console;
@@ -19,3 +20,4 @@ pub mod serial;
 pub mod sync;
 pub mod time;
 pub mod uefi;
+pub mod work;

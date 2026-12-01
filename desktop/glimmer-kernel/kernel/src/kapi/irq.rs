@@ -63,7 +63,10 @@ pub extern "C" fn dispatch(f: &mut Frame) {
     }
     if v == apic::TIMER as usize {
         crate::kapi::time::tick();
+        crate::kapi::work::on_tick();
+        crate::sched::on_tick(crate::kapi::time::ticks());
         apic::eoi();
+        crate::sched::preempt();
         return;
     }
     // Copy the slot out so the handler can itself use the irq API.
@@ -72,4 +75,5 @@ pub extern "C" fn dispatch(f: &mut Frame) {
         h(slot.ctx);
     }
     apic::eoi();
+    crate::sched::preempt();
 }
