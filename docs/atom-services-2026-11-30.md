@@ -8,6 +8,10 @@ ATOM Services is a for-profit company that lets people hire vetted tradespeople 
 
 It is a separate company from ATOM Homes. ATOM Homes builds and sells the houses; ATOM Services keeps them running.
 
+## Strategy
+
+ATOM Services is our answer to private-equity roll-ups of home services, where plumbing, HVAC and similar companies get bought up and prices go up. We don't buy those companies or their properties. We compete directly: same vetted, guaranteed work at much lower prices, and win customers on price and quality.
+
 ## Who it serves
 
 - **ATOM Homes owners first.** The cleaning and maintenance add-ons sold with an ATOM home are delivered by ATOM Services. Workers have the house's own plans and system documentation, so they know exactly what's behind the walls.
@@ -51,3 +55,4 @@ Every worker, before their first job and on a schedule after:
 - Nationwide rollout order, following where ATOM homes and house plans are built.
 - Pricing for jobs and plans, worker pay, scheduling and dispatch, and dispute handling.
 - How Bitcoin payment, refunds and worker payouts work, including taxes and payroll.
+- Prices must stay above our real cost of each job. Pricing below cost to drive competitors out is illegal predatory pricing under antitrust law; get legal review of the pricing model.
