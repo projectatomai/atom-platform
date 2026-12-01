@@ -37,6 +37,8 @@ pub struct Process {
 }
 
 static PROCS: SpinLock<BTreeMap<u32, Arc<Process>>> = SpinLock::new(BTreeMap::new());
+/// Log every system call (enabled when the boot partition has root/etc/trace).
+pub static TRACE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 static NEXT_PID: AtomicU32 = AtomicU32::new(1);
 static BOOT_EPOCH_NS: AtomicU64 = AtomicU64::new(0);
 
@@ -178,6 +180,9 @@ impl ProcessCore for Core {
         drop(p);
         sched::exit()
     }
+    fn set_clear_child_tid(&mut self, addr: u64) {
+        sched::with_user(|u| u.clear_child_tid = addr);
+    }
     fn yield_now(&mut self) {
         self.unlocked(sched::yield_now)
     }
@@ -264,6 +269,9 @@ pub extern "C" fn syscall(f: &mut SyscallFrame) {
         let l = &mut g.as_mut().expect("process without personality").0;
         l.syscall(f.rax, [f.rdi, f.rsi, f.rdx, f.r10, f.r8, f.r9])
     };
+    if TRACE.load(Ordering::Relaxed) {
+        log!("pid {} tid {}: syscall {}({:#x}, {:#x}, {:#x}, {:#x}) = {:#x}", pid, sched::current(), f.rax, f.rdi, f.rsi, f.rdx, f.r10, r);
+    }
     f.rax = r as u64;
     // SYSRET to a non-canonical address faults in ring 0 on Intel: refuse.
     if f.rcx >= aspace::USER_END {
@@ -327,7 +335,8 @@ struct BootFs;
 impl Fs for BootFs {
     fn open(&mut self, path: &str) -> Result<Box<dyn File>, Errno> {
         let data = crate::kapi::modules::get(&alloc::format!("root{}", path)).ok_or(errno::ENOENT)?;
-        Ok(Box::new(MemFile::new(Vec::from(data))))
+        // The module's address is unique per file: use it as the inode.
+        Ok(Box::new(MemFile::with_ino(Vec::from(data), data.as_ptr() as u64 >> 12)))
     }
     fn exists(&self, path: &str) -> bool {
         crate::kapi::modules::get(&alloc::format!("root{}", path)).is_some()
@@ -367,6 +376,7 @@ fn random16() -> [u8; 16] {
 
 /// Start the program at `path` (in the boot file tree) with `argv`.
 pub fn spawn(path: &str, argv: &[&str], sys: SystemInfo) -> Result<u32, &'static str> {
+    TRACE.store(crate::kapi::modules::get("root/etc/trace").is_some(), Ordering::Relaxed);
     let mut fs = BootFs;
     let exe = crate::kapi::modules::get(&alloc::format!("root{}", path)).ok_or("program not found")?;
     let img = linux_abi::elf::parse(exe).map_err(|_| "not an x86-64 ELF program")?;

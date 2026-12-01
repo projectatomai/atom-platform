@@ -85,11 +85,18 @@ pub trait File {
 pub struct MemFile {
     data: Vec<u8>,
     pos: u64,
+    ino: u64,
 }
 
 impl MemFile {
     pub fn new(data: Vec<u8>) -> Self {
-        MemFile { data, pos: 0 }
+        MemFile { data, pos: 0, ino: 0 }
+    }
+    /// A file with a stable inode number. ld.so compares (st_dev, st_ino)
+    /// to spot libraries it already loaded, so every distinct file needs
+    /// its own.
+    pub fn with_ino(data: Vec<u8>, ino: u64) -> Self {
+        MemFile { data, pos: 0, ino }
     }
 }
 
@@ -117,7 +124,7 @@ impl File for MemFile {
         Ok(self.pos)
     }
     fn stat(&self) -> Stat {
-        Stat { mode: mode::S_IFREG | 0o444, size: self.data.len() as u64, ..Stat::default() }
+        Stat { mode: mode::S_IFREG | 0o444, size: self.data.len() as u64, ino: self.ino, ..Stat::default() }
     }
     fn contents(&self) -> Option<&[u8]> {
         Some(&self.data)

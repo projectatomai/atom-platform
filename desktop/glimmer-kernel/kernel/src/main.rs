@@ -167,25 +167,27 @@ fn irq_self_test() {
     kapi::irq::free_vector(v);
 }
 
-/// If the boot partition carries a Linux program at /bin/hello, run it: the
+/// Run the Linux test programs the boot partition carries (/bin/hello is
+/// static glibc, /bin/hello-dyn is dynamic with ld-linux and dlopen): the
 /// end-to-end check of user mode, system calls and the Linux personality.
 fn run_first_program(devices: &[pci::Device], ncpu: usize, ram_pages: u64) {
-    if kapi::modules::get("root/bin/hello").is_none() {
-        log!("proc: no /bin/hello on the boot partition; skipping user-mode test");
-        return;
-    }
-    let gpus = devices
-        .iter()
-        .filter(|d| d.vendor == 0x10de && d.class == 0x03)
-        .map(|d| format!("{:04x}:{:02x}:{:02x}.{}", d.seg, d.bus, d.dev, d.func))
-        .collect();
-    let sys = linux_abi::vfs::SystemInfo { cpus: ncpu.max(1) as u32, mem_total_kb: ram_pages * 4, gpus };
-    match proc::spawn("/bin/hello", &["/bin/hello", "from-glimmer"], sys) {
-        Ok(pid) => {
-            let code = proc::wait(pid);
-            log!("proc: /bin/hello finished with code {} ({})", code, if code == 0 { "OK" } else { "FAILED" });
+    for path in ["/bin/hello", "/bin/hello-dyn"] {
+        if kapi::modules::get(&format!("root{}", path)).is_none() {
+            continue;
         }
-        Err(e) => log!("proc: could not start /bin/hello: {}", e),
+        let gpus = devices
+            .iter()
+            .filter(|d| d.vendor == 0x10de && d.class == 0x03)
+            .map(|d| format!("{:04x}:{:02x}:{:02x}.{}", d.seg, d.bus, d.dev, d.func))
+            .collect();
+        let sys = linux_abi::vfs::SystemInfo { cpus: ncpu.max(1) as u32, mem_total_kb: ram_pages * 4, gpus };
+        match proc::spawn(path, &[path, "from-glimmer"], sys) {
+            Ok(pid) => {
+                let code = proc::wait(pid);
+                log!("proc: {} finished with code {} ({})", path, code, if code == 0 { "OK" } else { "FAILED" });
+            }
+            Err(e) => log!("proc: could not start {}: {}", path, e),
+        }
     }
 }
 
