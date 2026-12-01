@@ -15,6 +15,7 @@ pub mod eth;
 pub mod icmp;
 pub mod intel;
 pub mod ipv4;
+mod selftest;
 pub mod tcp;
 pub mod udp;
 
@@ -237,9 +238,10 @@ pub fn init(devs: &[PciDevice]) -> Vec<String> {
     status_lines()
 }
 
-/// One polling pass over the stack.
+/// One polling pass: the stack, then the built-in boot self-test.
 pub fn poll() {
     poll_stack();
+    selftest::poll();
 }
 
 /// One pass over the stack only (safe to call from blocking helpers).
