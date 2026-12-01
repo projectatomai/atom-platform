@@ -66,6 +66,14 @@ Not yet: keyboard/mouse, storage, network, other CPUs, user processes and system
 | Logging | `log!(...)`: serial, plus the in-memory console the interface can show |
 | CPUs | `arch::apic::{id, send_ipi(apic_id, vector, mode)}` (mode 5 INIT, 6 start-up), `acpi::cpus(rsdp, &mut ids)` |
 
+## A/B updates and the watchdog
+
+`ab-boot/` is the file the firmware starts on an installed system (`\EFI\BOOT\BOOTX64.EFI`). It reads the A/B state from the `GlimmerBoot` UEFI variable, spends one of a trial slot's two tries *before* booting it, and starts `\EFI\GLIMMER\slot-a.efi` or `slot-b.efi` (each a signed loader+kernel) with the firmware's `LoadImage`, so Secure Boot checks every update. A missing, corrupt or unsigned slot is refused and the other slot boots. If nothing boots, it returns to the firmware's next boot entry (on Gojira, the Linux Glimmer).
+
+The kernel side (`kernel/src/drivers/update/`) blesses a trial slot after 15 s of healthy running, and `stage_other()` puts a newly written image on trial. `kernel/src/drivers/watchdog.rs` arms the Intel TCO hardware watchdog (ICH9 in QEMU; Cannon Lake and newer PCHs, including Gojira's, through the SMBus controller) and pets it from `drivers::poll`; a hung kernel is reset after about 40 s and its try is used up.
+
+`tools/test-ab.sh OUT good|hang|unsigned` runs the whole cycle in one VM with real resets. All three pass (2026-12-01): a good update is blessed; a hanging update is reset twice by the watchdog and the machine returns to slot A; an unsigned update under Secure Boot is refused and slot A boots.
+
 ## No passwords
 
 There is no concept of a password anywhere in this OS.
