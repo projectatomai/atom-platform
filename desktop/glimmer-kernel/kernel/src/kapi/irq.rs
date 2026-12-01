@@ -90,6 +90,8 @@ fn handle(v: usize) {
         if arch::user::this_cpu().index == 0 {
             crate::kapi::time::tick();
             crate::kapi::work::on_tick();
+        } else {
+            crate::kapi::time::tick_backup();
         }
         crate::sched::on_tick(crate::kapi::time::ticks());
         apic::eoi();

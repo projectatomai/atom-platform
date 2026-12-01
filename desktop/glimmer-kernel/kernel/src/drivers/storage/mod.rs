@@ -647,6 +647,23 @@ pub fn add_removable(raw: Arc<dyn RawDevice>, label: &str, block_size: usize, bl
     lines
 }
 
+/// The internal ESP that Glimmer was booted from: the FAT ESP holding
+/// `\EFI\GLIMMER-OS\glimmer.efi` (or a `\glimmer\modules` folder).
+pub fn boot_esp() -> Option<String> {
+    let s = state().ok()?;
+    let mut fallback = None;
+    for v in s.volumes.iter().filter(|v| v.is_esp) {
+        let Fs::Fat(f) = &v.fs else { continue };
+        if f.open("/EFI/GLIMMER-OS/glimmer.efi").is_ok() {
+            return Some(v.names[0].clone());
+        }
+        if f.list("/glimmer/modules").is_ok() {
+            fallback.get_or_insert(v.names[0].clone());
+        }
+    }
+    fallback
+}
+
 /// The removable volume Glimmer most likely booted from: has
 /// `\EFI\BOOT\BOOTX64.EFI`, preferring one that also has `\glimmer`.
 pub fn boot_stick() -> Option<String> {

@@ -407,8 +407,8 @@ pub(crate) fn on_tick(now: u64) {
         return;
     }
     let c = cpu();
-    if c.index == 0 {
-        // The boot CPU keeps time for everyone.
+    if c.index == 0 || crate::kapi::time::backup_ticking() {
+        // The boot CPU keeps time for everyone (another CPU, if it stalled).
         let mut woke = false;
         let mut g = SCHED.lock();
         let s = g.as_mut().unwrap();
