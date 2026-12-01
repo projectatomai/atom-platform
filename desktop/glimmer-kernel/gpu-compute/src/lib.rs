@@ -25,6 +25,7 @@ pub mod backend;
 pub mod backend_linux;
 pub mod cubin;
 pub mod error;
+pub mod gpu;
 pub mod rm;
 
 pub use error::{Error, Result};
