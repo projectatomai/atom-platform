@@ -2,6 +2,7 @@
 
 use super::{cpuid, rdmsr, wrmsr, KERNEL_CS, USER_CS, USER_DS};
 use core::arch::{asm, global_asm};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 
 const EFER: u32 = 0xc000_0080;
 const STAR: u32 = 0xc000_0081;
@@ -11,16 +12,98 @@ pub const FS_BASE: u32 = 0xc000_0100;
 const GS_BASE: u32 = 0xc000_0101;
 const KERNEL_GS_BASE: u32 = 0xc000_0102;
 
-/// Per-CPU block reached through GS while in the kernel.
+/// Per-CPU block reached through GS while in the kernel. The first two
+/// fields are used by the SYSCALL stub at fixed offsets.
 #[repr(C)]
 pub struct PerCpu {
     /// Top of the current thread's kernel stack (SYSCALL switches to it).
     pub kstack_top: u64,
     /// Scratch for the user rsp during SYSCALL entry.
     pub user_rsp: u64,
+    /// This block's own address (gs:[16]).
+    this: *mut PerCpu,
+    /// Thread running on this CPU (gs:[24]); owned by the scheduler.
+    pub current: u64,
+    /// This CPU's idle thread.
+    pub idle: u64,
+    /// Thread switched away from, until the switch completes.
+    pub prev: u64,
+    /// The scheduler should run at the next opportunity.
+    pub need_resched: AtomicBool,
+    /// 0 for the boot CPU, then in start order.
+    pub index: u32,
+    pub apic_id: u32,
+    /// This CPU's TSS rsp0 slot.
+    pub tss_rsp0: *mut u64,
 }
 
-static mut BOOT_CPU: PerCpu = PerCpu { kstack_top: 0, user_rsp: 0 };
+pub const MAX_CPUS: usize = 256;
+static mut BOOT_CPU: PerCpu = PerCpu {
+    kstack_top: 0,
+    user_rsp: 0,
+    this: core::ptr::null_mut(),
+    current: 0,
+    idle: 0,
+    prev: 0,
+    need_resched: AtomicBool::new(false),
+    index: 0,
+    apic_id: 0,
+    tss_rsp0: core::ptr::null_mut(),
+};
+static CPUS: [AtomicPtr<PerCpu>; MAX_CPUS] = [const { AtomicPtr::new(core::ptr::null_mut()) }; MAX_CPUS];
+static NCPUS: AtomicUsize = AtomicUsize::new(0);
+
+pub(super) unsafe fn boot_cpu(rsp0: *mut u64) -> &'static mut PerCpu {
+    unsafe {
+        let c = &mut *core::ptr::addr_of_mut!(BOOT_CPU);
+        c.tss_rsp0 = rsp0;
+        c
+    }
+}
+
+pub(super) fn new_cpu(index: u32, apic_id: u32, rsp0: *mut u64) -> &'static mut PerCpu {
+    alloc::boxed::Box::leak(alloc::boxed::Box::new(PerCpu {
+        kstack_top: 0,
+        user_rsp: 0,
+        this: core::ptr::null_mut(),
+        current: 0,
+        idle: 0,
+        prev: 0,
+        need_resched: AtomicBool::new(false),
+        index,
+        apic_id,
+        tss_rsp0: rsp0,
+    }))
+}
+
+/// The calling CPU's block. Interrupts should be off (or the caller must
+/// not care which CPU it reads) since a thread can move between CPUs.
+#[inline(always)]
+pub fn this_cpu() -> &'static mut PerCpu {
+    let p: *mut PerCpu;
+    unsafe { asm!("mov {}, gs:[16]", out(reg) p, options(nostack, readonly, preserves_flags)) };
+    unsafe { &mut *p }
+}
+
+/// Thread id running on this CPU (one instruction, so safe with
+/// interrupts on).
+#[inline(always)]
+pub fn current_thread() -> u64 {
+    let v: u64;
+    unsafe { asm!("mov {}, gs:[24]", out(reg) v, options(nostack, readonly, preserves_flags)) };
+    v
+}
+
+/// Per-CPU block of CPU `index`, once that CPU has started.
+pub fn cpu(index: usize) -> Option<&'static PerCpu> {
+    let p = CPUS.get(index)?.load(Ordering::Acquire);
+    if p.is_null() { None } else { Some(unsafe { &*p }) }
+}
+
+/// CPUs that have set up their per-CPU block.
+pub fn cpu_count() -> usize {
+    NCPUS.load(Ordering::Acquire)
+}
 
 /// Saved user registers at SYSCALL entry (pushed by the entry stub).
 #[repr(C)]
@@ -72,8 +155,8 @@ unsafe extern "C" {
 }
 
 /// Turn on SSE for user code (the kernel itself never uses it), NX pages,
-/// and the SYSCALL instruction. Per CPU.
-pub unsafe fn init() {
+/// and the SYSCALL instruction, and point GS at this CPU's block. Per CPU.
+pub(super) unsafe fn init(cpu: &'static mut PerCpu) {
     unsafe {
         // CR0: MP on, EM off, TS off. CR4: OSFXSR, OSXMMEXCPT; no OSXSAVE,
         // so user code sees no AVX and FXSAVE covers its whole state.
@@ -95,8 +178,12 @@ pub unsafe fn init() {
         wrmsr(FMASK, 0x200 | 0x400 | 0x100); // IF, DF, TF cleared on entry
         // In the kernel GS points at the per-CPU block; user GS starts at 0.
         // Every entry from ring 3 and every return to it does SWAPGS.
-        wrmsr(GS_BASE, core::ptr::addr_of_mut!(BOOT_CPU) as u64);
+        cpu.this = cpu as *mut PerCpu;
+        wrmsr(GS_BASE, cpu as *mut PerCpu as u64);
         wrmsr(KERNEL_GS_BASE, 0);
+        let i = cpu.index as usize;
+        CPUS[i].store(cpu as *mut PerCpu, Ordering::Release);
+        NCPUS.fetch_max(i + 1, Ordering::AcqRel);
     }
 }
 
@@ -107,7 +194,7 @@ pub fn nx_enabled() -> bool {
 /// Called on every context switch to a thread.
 pub fn switch_to(kstack_top: u64, fs_base: u64) {
     unsafe {
-        (*core::ptr::addr_of_mut!(BOOT_CPU)).kstack_top = kstack_top;
+        this_cpu().kstack_top = kstack_top;
         super::set_kernel_stack(kstack_top);
         wrmsr(FS_BASE, fs_base);
     }

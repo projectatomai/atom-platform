@@ -49,5 +49,6 @@ pub fn start_tick() -> u32 {
     let per_10ms = arch::apic::calibrate(tsc_hz() / 100);
     let count = (per_10ms as u64 * 100 / TICK_HZ) as u32;
     arch::apic::start_timer(count.max(1));
+    crate::sched::set_timer_count(count.max(1));
     per_10ms
 }

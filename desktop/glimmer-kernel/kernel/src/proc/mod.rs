@@ -77,6 +77,24 @@ impl Core {
     }
 }
 
+impl Core {
+    /// After page-table changes: flush other CPUs running this process,
+    /// then free the frames that were unmapped.
+    fn flush_tlb(&self) {
+        let p = self.proc();
+        let (cr3, freed) = {
+            let mut a = p.aspace.lock();
+            (a.pml4, a.take_freed())
+        };
+        if sched::threads_of(self.pid).len() > 1 {
+            sched::tlb_shootdown(cr3);
+        }
+        for f in freed {
+            mem::free_frames(f, 1);
+        }
+    }
+}
+
 impl ProcessCore for Core {
     fn pid(&self) -> u32 {
         self.pid
@@ -91,7 +109,7 @@ impl ProcessCore for Core {
         BOOT_EPOCH_NS.load(Ordering::Relaxed) + crate::kapi::time::now_ns()
     }
     fn cpu_count(&self) -> u32 {
-        1
+        sched::cpu_count() as u32
     }
     fn read_user(&self, addr: u64, buf: &mut [u8]) -> Result<(), Errno> {
         if self.proc().aspace.lock().read(addr, buf) { Ok(()) } else { Err(errno::EFAULT) }
@@ -111,21 +129,27 @@ impl ProcessCore for Core {
                 },
             )),
         };
-        self.proc().aspace.lock().map(addr, len, prot, phys, fixed).ok_or(errno::ENOMEM)
+        let r = self.proc().aspace.lock().map(addr, len, prot, phys, fixed);
+        self.flush_tlb();
+        r.ok_or(errno::ENOMEM)
     }
     fn unmap(&mut self, addr: u64, len: u64) -> Result<(), Errno> {
         if addr % mem::PAGE != 0 {
             return Err(errno::EINVAL);
         }
         self.proc().aspace.lock().unmap(addr, len);
+        self.flush_tlb();
         Ok(())
     }
     fn protect(&mut self, addr: u64, len: u64, prot: u32) -> Result<(), Errno> {
         self.proc().aspace.lock().protect(addr, len, prot);
+        self.flush_tlb();
         Ok(())
     }
     fn brk(&mut self, new_end: u64) -> u64 {
-        self.proc().aspace.lock().brk(new_end)
+        let r = self.proc().aspace.lock().brk(new_end);
+        self.flush_tlb();
+        r
     }
     fn set_fs_base(&mut self, base: u64) {
         sched::with_user(|u| u.fs_base = base);
@@ -161,7 +185,7 @@ impl ProcessCore for Core {
             self.futex_wake(addr, 1);
         }
         unsafe { p.linux.force_unlock() };
-        if sched::threads_of(self.pid).len() <= 1 {
+        if sched::mark_exiting(self.pid) == 0 {
             finish(&p, code);
         }
         drop(p);
@@ -171,11 +195,13 @@ impl ProcessCore for Core {
         let p = self.proc();
         unsafe { p.linux.force_unlock() };
         let me = sched::current();
-        for t in sched::threads_of(self.pid) {
-            if t != me {
-                sched::kill(t);
-            }
+        let others: Vec<sched::ThreadId> = sched::threads_of(self.pid).into_iter().filter(|&t| t != me).collect();
+        for &t in &others {
+            sched::kill(t);
         }
+        // They may be running on other CPUs: wait until all have switched
+        // away before their address space goes.
+        sched::wait_off_cpu(&others);
         finish(&p, code);
         drop(p);
         sched::exit()

@@ -8,9 +8,9 @@
 //! its own GDT and TSS (separate fault stack), the shared IDT, and turns on
 //! its local APIC.
 //!
-//! Until the scheduler grows per-CPU run queues, APs do not take timer
-//! interrupts or run scheduler threads. They wait (MONITOR/MWAIT where the
-//! CPU has it) for work handed to them with `run_on(cpu, f, arg)`.
+//! Each AP then joins the scheduler (`sched::ap_start`): it takes timer
+//! interrupts and runs threads from the shared run queue. `run_on(cpu, f,
+//! arg)` runs a job on one CPU through a thread pinned there.
 
 use crate::arch::{self, apic};
 use crate::kapi::mem;
@@ -97,30 +97,6 @@ unsafe extern "C" {
 
 // ------------------------------------------------------------ per-CPU state
 
-#[repr(C, packed)]
-struct Tss {
-    _r0: u32,
-    rsp: [u64; 3],
-    _r1: u64,
-    ist: [u64; 7],
-    _r2: u64,
-    _r3: u16,
-    iomap: u16,
-}
-
-#[repr(C, packed)]
-struct Dtr {
-    limit: u16,
-    base: u64,
-}
-
-/// Each AP's own GDT (same layout as the boot CPU's) and TSS.
-#[repr(C, align(16))]
-struct CpuTables {
-    gdt: [u64; 5],
-    tss: Tss,
-}
-
 pub struct Cpu {
     pub apic_id: u32,
     pub online: bool,
@@ -138,7 +114,6 @@ static STARTED: AtomicU32 = AtomicU32::new(0);
 static KERNEL_CR3: AtomicU64 = AtomicU64::new(0);
 static KERNEL_CR0: AtomicU64 = AtomicU64::new(0);
 static KERNEL_CR4: AtomicU64 = AtomicU64::new(0);
-static MWAIT: AtomicU32 = AtomicU32::new(0);
 static mut APIC_IDS: [u32; MAX_CPUS] = [0; MAX_CPUS];
 static mut NCPU: usize = 1;
 static mut SLOTS: Option<Vec<Slot>> = None;
@@ -176,70 +151,13 @@ extern "C" fn ap_entry(index: usize) -> ! {
         arch::set_cr3(KERNEL_CR3.load(Ordering::Relaxed));
         asm!("mov cr4, {}", in(reg) KERNEL_CR4.load(Ordering::Relaxed));
         asm!("mov cr0, {}", in(reg) KERNEL_CR0.load(Ordering::Relaxed));
-        load_tables(index);
+        arch::init_ap(index as u32, APIC_IDS[index]);
         arch::load_idt();
         apic::init();
     }
     STARTED.fetch_add(1, Ordering::AcqRel);
     ONLINE.fetch_add(1, Ordering::AcqRel);
-    ap_loop(index)
-}
-
-/// Build and load this AP's GDT and TSS (with its own fault stack).
-unsafe fn load_tables(index: usize) {
-    let fault = mem::alloc_frames(4, 4096).expect("smp: no memory for fault stack");
-    let t = Box::leak(Box::new(CpuTables {
-        gdt: [0, 0x00af_9a00_0000_ffff, 0x00cf_9200_0000_ffff, 0, 0],
-        tss: Tss { _r0: 0, rsp: [0; 3], _r1: 0, ist: [0; 7], _r2: 0, _r3: 0, iomap: 104 },
-    }));
-    t.tss.ist[0] = mem::phys_to_virt(fault) + 4 * 4096;
-    let base = core::ptr::addr_of!(t.tss) as u64;
-    let limit = (core::mem::size_of::<Tss>() - 1) as u64;
-    t.gdt[3] = limit & 0xffff | (base & 0xff_ffff) << 16 | 0x89 << 40 | (limit >> 16 & 0xf) << 48 | (base >> 24 & 0xff) << 56;
-    t.gdt[4] = base >> 32;
-    let d = Dtr { limit: (5 * 8 - 1) as u16, base: t.gdt.as_ptr() as u64 };
-    unsafe {
-        asm!(
-            "lgdt [{d}]",
-            "push 0x08",
-            "lea {t}, [rip + 2f]",
-            "push {t}",
-            "retfq",
-            "2:",
-            "mov {s:x}, 0x10",
-            "mov ds, {s:x}", "mov es, {s:x}", "mov ss, {s:x}",
-            "xor {s:e}, {s:e}",
-            "mov fs, {s:x}", "mov gs, {s:x}",
-            "mov {s:x}, 0x18",
-            "ltr {s:x}",
-            d = in(reg) &d, t = out(reg) _, s = out(reg) _,
-        );
-    }
-    let _ = index;
-}
-
-fn ap_loop(index: usize) -> ! {
-    let slot = &slots()[index];
-    let mwait = MWAIT.load(Ordering::Relaxed) != 0;
-    loop {
-        let w = slot.work.swap(0, Ordering::AcqRel);
-        if w != 0 {
-            let job = unsafe { Box::from_raw(w as *mut Work) };
-            (job.0)(job.1);
-            slot.done.fetch_add(1, Ordering::AcqRel);
-            continue;
-        }
-        if mwait {
-            unsafe {
-                asm!("monitor", in("rax") &slot.work as *const _ as u64, in("ecx") 0, in("edx") 0);
-                if slot.work.load(Ordering::Acquire) == 0 {
-                    asm!("mwait", in("eax") 0, in("ecx") 0);
-                }
-            }
-        } else {
-            core::hint::spin_loop();
-        }
-    }
+    crate::sched::ap_start(index as u32)
 }
 
 /// Run `f(arg)` on CPU `index` (1..count()). Returns false if that CPU is
@@ -254,7 +172,18 @@ pub fn run_on(index: usize, f: fn(usize), arg: usize) -> bool {
         drop(unsafe { Box::from_raw(p as *mut Work) });
         return false;
     }
+    crate::sched::spawn_on(index as u32, "cpu-job", run_job, index);
     true
+}
+
+fn run_job(index: usize) {
+    let slot = &slots()[index];
+    let w = slot.work.swap(0, Ordering::AcqRel);
+    if w != 0 {
+        let job = unsafe { Box::from_raw(w as *mut Work) };
+        (job.0)(job.1);
+        slot.done.fetch_add(1, Ordering::AcqRel);
+    }
 }
 
 /// Jobs completed so far on CPU `index`.
@@ -283,7 +212,6 @@ pub fn init(rsdp: u64) -> String {
     if count() <= 1 {
         return String::from("CPUs: 1");
     }
-    MWAIT.store((arch::cpuid(1, 0)[2] >> 3 & 1) as u32, Ordering::Relaxed);
     KERNEL_CR3.store(arch::cr3(), Ordering::Relaxed);
     KERNEL_CR0.store(cr0(), Ordering::Relaxed);
     KERNEL_CR4.store(cr4(), Ordering::Relaxed);

@@ -65,8 +65,10 @@ pub extern "C" fn dispatch(f: &mut Frame) {
         return;
     }
     if v == apic::TIMER as usize {
-        crate::kapi::time::tick();
-        crate::kapi::work::on_tick();
+        if arch::user::this_cpu().index == 0 {
+            crate::kapi::time::tick();
+            crate::kapi::work::on_tick();
+        }
         crate::sched::on_tick(crate::kapi::time::ticks());
         apic::eoi();
         crate::sched::preempt();

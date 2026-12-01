@@ -93,7 +93,8 @@ pub fn brand(buf: &mut [u8; 48]) -> &str {
 }
 
 // ---------------------------------------------------------------- GDT + TSS
-// One GDT/TSS for the boot CPU for now. SMP will give each CPU its own.
+// Every CPU has its own GDT and TSS (the TSS holds that CPU's ring-0 stack
+// and fault stack). Same layout everywhere.
 
 pub const KERNEL_CS: u16 = 0x08;
 pub const KERNEL_DS: u16 = 0x10;
@@ -103,7 +104,7 @@ pub const USER_CS: u16 = 0x20 | 3;
 const TSS_SEL: u16 = 0x28;
 
 #[repr(C, packed)]
-struct Tss {
+pub struct Tss {
     _r0: u32,
     rsp: [u64; 3],
     _r1: u64,
@@ -113,8 +114,20 @@ struct Tss {
     iomap: u16,
 }
 
-static mut TSS: Tss = Tss { _r0: 0, rsp: [0; 3], _r1: 0, ist: [0; 7], _r2: 0, _r3: 0, iomap: 104 };
-static mut GDT: [u64; 7] = [0, 0x00af_9a00_0000_ffff, 0x00cf_9200_0000_ffff, 0x00cf_f200_0000_ffff, 0x00af_fa00_0000_ffff, 0, 0];
+#[repr(C, align(16))]
+pub struct CpuTables {
+    gdt: [u64; 7],
+    tss: Tss,
+}
+
+const fn tables() -> CpuTables {
+    CpuTables {
+        gdt: [0, 0x00af_9a00_0000_ffff, 0x00cf_9200_0000_ffff, 0x00cf_f200_0000_ffff, 0x00af_fa00_0000_ffff, 0, 0],
+        tss: Tss { _r0: 0, rsp: [0; 3], _r1: 0, ist: [0; 7], _r2: 0, _r3: 0, iomap: 104 },
+    }
+}
+
+static mut BOOT_TABLES: CpuTables = tables();
 #[repr(C, align(16))]
 struct Stack([u8; 16384]);
 static mut FAULT_STACK: Stack = Stack([0; 16384]);
@@ -125,14 +138,16 @@ struct Dtr {
     base: u64,
 }
 
-pub unsafe fn init_gdt() {
+/// Load `t` as this CPU's GDT and TSS. Clears GS base, so per-CPU setup
+/// (`user::init`) must follow.
+unsafe fn load_tables(t: &'static mut CpuTables, fault_top: u64) -> *mut u64 {
     unsafe {
-        TSS.ist[0] = addr_of!(FAULT_STACK) as u64 + 16384;
-        let base = addr_of!(TSS) as u64;
+        t.tss.ist[0] = fault_top;
+        let base = addr_of!(t.tss) as u64;
         let limit = (core::mem::size_of::<Tss>() - 1) as u64;
-        GDT[5] = limit & 0xffff | (base & 0xff_ffff) << 16 | 0x89 << 40 | (limit >> 16 & 0xf) << 48 | (base >> 24 & 0xff) << 56;
-        GDT[6] = base >> 32;
-        let d = Dtr { limit: (7 * 8 - 1) as u16, base: addr_of!(GDT) as u64 };
+        t.gdt[5] = limit & 0xffff | (base & 0xff_ffff) << 16 | 0x89 << 40 | (limit >> 16 & 0xf) << 48 | (base >> 24 & 0xff) << 56;
+        t.gdt[6] = base >> 32;
+        let d = Dtr { limit: (7 * 8 - 1) as u16, base: t.gdt.as_ptr() as u64 };
         asm!(
             "lgdt [{d}]",
             "push 0x08",
@@ -148,12 +163,32 @@ pub unsafe fn init_gdt() {
             "ltr {s:x}",
             d = in(reg) &d, t = out(reg) _, s = out(reg) _,
         );
+        core::ptr::addr_of_mut!(t.tss.rsp) as *mut u64
+    }
+}
+
+/// Boot CPU: static tables (runs before the heap exists).
+pub unsafe fn init_gdt() {
+    unsafe {
+        let rsp0 = load_tables(&mut *core::ptr::addr_of_mut!(BOOT_TABLES), addr_of!(FAULT_STACK) as u64 + 16384);
+        user::init(user::boot_cpu(rsp0));
+    }
+}
+
+/// Application processor `index`: its own GDT, TSS, fault stack and
+/// per-CPU block, then the SYSCALL/SSE setup.
+pub unsafe fn init_ap(index: u32, apic_id: u32) {
+    unsafe {
+        let fault = crate::kapi::mem::alloc_frames(4, 4096).expect("no memory for a fault stack");
+        let t = alloc::boxed::Box::leak(alloc::boxed::Box::new(tables()));
+        let rsp0 = load_tables(t, crate::kapi::mem::phys_to_virt(fault) + 4 * 4096);
+        user::init(user::new_cpu(index, apic_id, rsp0));
     }
 }
 
 /// Kernel stack used when an interrupt or exception arrives from ring 3.
 pub fn set_kernel_stack(top: u64) {
-    unsafe { (*core::ptr::addr_of_mut!(TSS)).rsp[0] = top };
+    unsafe { user::this_cpu().tss_rsp0.write_unaligned(top) };
 }
 
 const _: () = assert!(TSS_SEL == 0x28);

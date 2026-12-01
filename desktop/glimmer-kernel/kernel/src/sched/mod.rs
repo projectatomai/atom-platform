@@ -1,10 +1,15 @@
-//! Kernel threads and a preemptive round-robin scheduler (10 ms slices).
+//! Kernel threads and a preemptive round-robin scheduler (10 ms slices)
+//! across every CPU.
 //!
-//! One CPU for now; all state sits behind locks so per-CPU run queues can
-//! come in without changing the API.
+//! One shared run queue; each CPU keeps its running thread and its own
+//! idle thread in its per-CPU block (`arch::user::PerCpu`). A thread is
+//! marked `on_cpu` from the moment a CPU picks it until that CPU has saved
+//! its registers on the way out, so no two CPUs ever run the same stack.
 //!
-//! API: `spawn(name, f, arg)`, `yield_now()`, `sleep_ms(ms)`, `exit()`,
-//! `current()`, and `WaitQueue` for blocking until a condition holds.
+//! API: `spawn(name, f, arg)`, `spawn_on(cpu, ...)`, `yield_now()`,
+//! `sleep_ms(ms)`, `exit()`, `current()`, and `WaitQueue` for blocking
+//! until a condition holds. `tlb_shootdown(cr3)` flushes an address space
+//! on the other CPUs after page-table changes.
 
 use crate::arch;
 use crate::kapi::mem;
@@ -13,7 +18,7 @@ use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use core::arch::global_asm;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 
 pub type ThreadId = u64;
 
@@ -37,6 +42,10 @@ pub struct Thread {
     kstack_top: u64,
     /// Set for threads that run user code.
     user: Option<Box<UserCtx>>,
+    /// CPU currently running (or switching away from) this thread.
+    on_cpu: Option<u32>,
+    /// Only this CPU may run the thread.
+    pin: Option<u32>,
 }
 
 /// What a user-mode thread carries besides its kernel stack.
@@ -55,14 +64,20 @@ pub struct UserCtx {
 struct Sched {
     threads: BTreeMap<ThreadId, Box<Thread>>,
     runq: VecDeque<ThreadId>,
-    current: ThreadId,
     zombies: Vec<ThreadId>,
 }
 
 static SCHED: SpinLock<Option<Sched>> = SpinLock::new(None);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-static NEED_RESCHED: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
+/// Vectors for the reschedule and TLB-flush IPIs.
+static RESCHED_VEC: AtomicU8 = AtomicU8::new(0);
+static FLUSH_VEC: AtomicU8 = AtomicU8::new(0);
+static TIMER_COUNT: AtomicU32 = AtomicU32::new(0);
+
+fn cpu() -> &'static mut arch::user::PerCpu {
+    arch::user::this_cpu()
+}
 
 global_asm!(
     ".section .text",
@@ -76,12 +91,14 @@ global_asm!(
     "ret",
     // First run of a new thread: r12 = entry, r13 = arg.
     "sched_trampoline:",
+    "call {finish}",
     "sti",
     "mov rdi, r13",
     "call r12",
     "call {exit}",
     "ud2",
     exit = sym thread_exit_trampoline,
+    finish = sym finish_switch,
 );
 
 unsafe extern "C" {
@@ -96,15 +113,89 @@ extern "C" fn thread_exit_trampoline() -> ! {
 /// Turn the boot flow into thread 0 (it becomes the idle thread when it
 /// calls `idle()`) and enable preemption.
 pub fn init() {
-    let boot = Box::new(Thread { id: 0, name: "boot", state: State::Running, rsp: 0, stack: None, kstack_top: 0, user: None });
+    let boot = Box::new(Thread { id: 0, name: "boot", state: State::Running, rsp: 0, stack: None, kstack_top: 0, user: None, on_cpu: Some(0), pin: Some(0) });
     let mut threads = BTreeMap::new();
     threads.insert(0, boot);
-    *SCHED.lock() = Some(Sched { threads, runq: VecDeque::new(), current: 0, zombies: Vec::new() });
+    *SCHED.lock() = Some(Sched { threads, runq: VecDeque::new(), zombies: Vec::new() });
+    let c = cpu();
+    c.apic_id = arch::apic::id();
+    c.current = 0;
+    c.idle = 0;
+    RESCHED_VEC.store(crate::kapi::irq::alloc_vector(on_resched_ipi, 0).unwrap_or(0), Ordering::Relaxed);
+    FLUSH_VEC.store(crate::kapi::irq::alloc_vector(on_flush_ipi, 0).unwrap_or(0), Ordering::Relaxed);
     STARTED.store(true, Ordering::Release);
 }
 
+/// The LAPIC timer count the boot CPU calibrated, for the other CPUs.
+pub fn set_timer_count(count: u32) {
+    TIMER_COUNT.store(count, Ordering::Relaxed);
+}
+
+/// Application processor `index` joins the scheduler: the calling flow
+/// becomes its idle thread, its timer starts, and it runs threads from the
+/// shared queue from now on.
+pub fn ap_start(index: u32) -> ! {
+    arch::interrupts_off();
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut g = SCHED.lock();
+        let s = g.as_mut().expect("scheduler not started");
+        s.threads.insert(id, Box::new(Thread { id, name: "idle", state: State::Running, rsp: 0, stack: None, kstack_top: 0, user: None, on_cpu: Some(index), pin: Some(index) }));
+        let c = cpu();
+        c.idle = id;
+        c.current = id;
+    }
+    arch::apic::start_timer(TIMER_COUNT.load(Ordering::Relaxed).max(1));
+    loop {
+        arch::wait(); // sti; hlt — interrupts end in preempt()
+        arch::interrupts_off();
+    }
+}
+
 pub fn current() -> ThreadId {
-    SCHED.lock().as_ref().map(|s| s.current).unwrap_or(0)
+    if !STARTED.load(Ordering::Acquire) {
+        return 0;
+    }
+    arch::user::current_thread()
+}
+
+/// Number of CPUs taking part in scheduling.
+pub fn cpu_count() -> usize {
+    arch::user::cpu_count().max(1)
+}
+
+fn on_resched_ipi(_: usize) {
+    cpu().need_resched.store(true, Ordering::Relaxed);
+}
+
+/// Ask CPU `index` to reschedule soon.
+fn kick(index: u32) {
+    let v = RESCHED_VEC.load(Ordering::Relaxed);
+    if v == 0 || index == cpu().index {
+        return;
+    }
+    if let Some(c) = arch::user::cpu(index as usize) {
+        if c.idle != 0 || index == 0 {
+            arch::apic::send_ipi(c.apic_id, v, 0);
+        }
+    }
+}
+
+/// Wake an idle CPU (if any) to pick up newly runnable work.
+fn kick_idle() {
+    let me = cpu().index;
+    for i in 0..arch::user::cpu_count() {
+        if i as u32 == me {
+            continue;
+        }
+        if let Some(c) = arch::user::cpu(i) {
+            let cur = unsafe { core::ptr::read_volatile(&c.current) };
+            if cur == c.idle && (i == 0 || c.idle != 0) {
+                kick(i as u32);
+                return;
+            }
+        }
+    }
 }
 
 /// Start a kernel thread running `f(arg)`. Returns its id.
@@ -115,6 +206,15 @@ pub fn spawn(name: &'static str, f: fn(usize), arg: usize) -> ThreadId {
 /// Start a thread that will run user code: `f(arg)` runs first on its
 /// kernel stack and is expected to call `arch::user::enter`.
 pub fn spawn_with(name: &'static str, f: fn(usize), arg: usize, user: Option<Box<UserCtx>>) -> ThreadId {
+    spawn_inner(name, f, arg, user, None)
+}
+
+/// Start a kernel thread that only ever runs on CPU `cpu`.
+pub fn spawn_on(cpu: u32, name: &'static str, f: fn(usize), arg: usize) -> ThreadId {
+    spawn_inner(name, f, arg, None, Some(cpu))
+}
+
+fn spawn_inner(name: &'static str, f: fn(usize), arg: usize, user: Option<Box<UserCtx>>, pin: Option<u32>) -> ThreadId {
     let phys = mem::alloc_frames(STACK_PAGES, mem::PAGE).expect("no memory for a thread stack");
     let top = mem::phys_to_virt(phys) + STACK_PAGES * mem::PAGE;
     // Initial frame popped by sched_switch: r15 r14 r13 r12 rbx rbp, then ret.
@@ -122,11 +222,17 @@ pub fn spawn_with(name: &'static str, f: fn(usize), arg: usize, user: Option<Box
     let rsp = top - 64;
     unsafe { core::ptr::copy_nonoverlapping(frame.as_ptr(), rsp as *mut u64, 8) };
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let t = Box::new(Thread { id, name, state: State::Ready, rsp, stack: Some((phys, STACK_PAGES)), kstack_top: top, user });
-    let mut g = SCHED.lock();
-    let s = g.as_mut().expect("scheduler not started");
-    s.threads.insert(id, t);
-    s.runq.push_back(id);
+    let t = Box::new(Thread { id, name, state: State::Ready, rsp, stack: Some((phys, STACK_PAGES)), kstack_top: top, user, on_cpu: None, pin });
+    {
+        let mut g = SCHED.lock();
+        let s = g.as_mut().expect("scheduler not started");
+        s.threads.insert(id, t);
+        s.runq.push_back(id);
+    }
+    match pin {
+        Some(c) => kick(c),
+        None => kick_idle(),
+    }
     id
 }
 
@@ -136,11 +242,16 @@ fn schedule() {
     let (save, new) = {
         let mut g = SCHED.lock();
         let s = g.as_mut().unwrap();
-        // Free stacks of threads that died earlier (never our own).
-        let cur = s.current;
+        let c = cpu();
+        let me = c.index;
+        let cur = c.current;
+        c.need_resched.store(false, Ordering::Relaxed);
+        // Free stacks of threads that died earlier and are off every CPU.
         s.zombies.retain(|&z| {
-            if z == cur {
-                return true;
+            match s.threads.get(&z) {
+                Some(t) if t.on_cpu.is_some() => return true,
+                Some(_) => {}
+                None => return false,
             }
             if let Some(t) = s.threads.remove(&z) {
                 if let Some((p, n)) = t.stack {
@@ -150,17 +261,28 @@ fn schedule() {
             false
         });
         let cur_state = s.threads[&cur].state;
-        let next = loop {
-            match s.runq.pop_front() {
-                Some(id) if s.threads.get(&id).map(|t| t.state) == Some(State::Ready) => break Some(id),
-                Some(_) => continue,
-                None => break None,
+        let mut next = None;
+        for _ in 0..s.runq.len() {
+            let Some(id) = s.runq.pop_front() else { break };
+            let Some(t) = s.threads.get(&id) else { continue };
+            if t.state != State::Ready {
+                continue; // stale entry
             }
-        };
+            if id == cur {
+                next = Some(id);
+                break;
+            }
+            if t.on_cpu.is_some() || t.pin.is_some_and(|p| p != me) {
+                s.runq.push_back(id); // still switching out elsewhere, or not ours
+                continue;
+            }
+            next = Some(id);
+            break;
+        }
         let next = match next {
             Some(n) => n,
             None if cur_state == State::Running => return, // keep running
-            None => 0,                                      // nothing ready: idle (boot thread)
+            None => c.idle,                                 // nothing ready
         };
         if next == cur {
             s.threads.get_mut(&cur).unwrap().state = State::Running;
@@ -168,11 +290,11 @@ fn schedule() {
         }
         if cur_state == State::Running {
             s.threads.get_mut(&cur).unwrap().state = State::Ready;
-            if cur != 0 {
+            if cur != c.idle {
                 s.runq.push_back(cur);
             }
         }
-        if cur_state == State::Dead {
+        if cur_state == State::Dead && !s.zombies.contains(&cur) {
             s.zombies.push(cur);
         }
         // User state: save the outgoing thread's SSE registers, load the
@@ -182,6 +304,7 @@ fn schedule() {
         }
         let nt = s.threads.get_mut(&next).unwrap();
         nt.state = State::Running;
+        nt.on_cpu = Some(me);
         let new = nt.rsp;
         if let Some(u) = nt.user.as_ref() {
             u.fpu.restore();
@@ -192,11 +315,24 @@ fn schedule() {
         } else {
             arch::user::switch_to(nt.kstack_top, 0);
         }
-        s.current = next;
+        c.prev = cur;
+        c.current = next;
         let save = &mut s.threads.get_mut(&cur).unwrap().rsp as *mut u64;
         (save, new)
     };
     unsafe { sched_switch(save, new) };
+    finish_switch();
+}
+
+/// Runs on the incoming thread right after a switch: the outgoing thread's
+/// registers are saved now, so other CPUs may pick it up.
+extern "C" fn finish_switch() {
+    let mut g = SCHED.lock();
+    let s = g.as_mut().unwrap();
+    let prev = cpu().prev;
+    if let Some(t) = s.threads.get_mut(&prev) {
+        t.on_cpu = None;
+    }
 }
 
 /// Give up the CPU to another ready thread.
@@ -215,7 +351,7 @@ pub fn exit() -> ! {
     {
         let mut g = SCHED.lock();
         let s = g.as_mut().unwrap();
-        let cur = s.current;
+        let cur = cpu().current;
         s.threads.get_mut(&cur).unwrap().state = State::Dead;
     }
     schedule();
@@ -225,8 +361,11 @@ pub fn exit() -> ! {
 fn set_current_state(st: State) {
     let mut g = SCHED.lock();
     let s = g.as_mut().unwrap();
-    let cur = s.current;
-    s.threads.get_mut(&cur).unwrap().state = st;
+    let cur = cpu().current;
+    let t = s.threads.get_mut(&cur).unwrap();
+    if t.state != State::Dead {
+        t.state = st; // a killed thread stays dead
+    }
 }
 
 /// Sleep for at least `ms` milliseconds (timer-tick resolution, 10 ms).
@@ -243,14 +382,22 @@ pub fn sleep_ms(ms: u64) {
 
 /// Make a blocked or sleeping thread runnable.
 pub fn wake(id: ThreadId) {
-    let mut g = SCHED.lock();
-    let Some(s) = g.as_mut() else { return };
-    if let Some(t) = s.threads.get_mut(&id) {
-        if matches!(t.state, State::Blocked | State::Sleeping(_)) {
-            t.state = State::Ready;
-            s.runq.push_back(id);
-            NEED_RESCHED.store(true, Ordering::Relaxed);
+    let pin = {
+        let mut g = SCHED.lock();
+        let Some(s) = g.as_mut() else { return };
+        let Some(t) = s.threads.get_mut(&id) else { return };
+        if !matches!(t.state, State::Blocked | State::Sleeping(_)) {
+            return;
         }
+        t.state = State::Ready;
+        let pin = t.pin;
+        s.runq.push_back(id);
+        cpu().need_resched.store(true, Ordering::Relaxed);
+        pin
+    };
+    match pin {
+        Some(c) => kick(c),
+        None => kick_idle(),
     }
 }
 
@@ -259,22 +406,32 @@ pub(crate) fn on_tick(now: u64) {
     if !STARTED.load(Ordering::Acquire) {
         return;
     }
-    let mut g = SCHED.lock();
-    let s = g.as_mut().unwrap();
-    for t in s.threads.values_mut() {
-        if let State::Sleeping(at) = t.state {
-            if now >= at {
-                t.state = State::Ready;
-                s.runq.push_back(t.id);
+    let c = cpu();
+    if c.index == 0 {
+        // The boot CPU keeps time for everyone.
+        let mut woke = false;
+        let mut g = SCHED.lock();
+        let s = g.as_mut().unwrap();
+        for t in s.threads.values_mut() {
+            if let State::Sleeping(at) = t.state {
+                if now >= at {
+                    t.state = State::Ready;
+                    s.runq.push_back(t.id);
+                    woke = true;
+                }
             }
         }
+        drop(g);
+        if woke {
+            kick_idle();
+        }
     }
-    NEED_RESCHED.store(true, Ordering::Relaxed);
+    c.need_resched.store(true, Ordering::Relaxed);
 }
 
 /// Called at the end of interrupt handling, after EOI.
 pub(crate) fn preempt() {
-    if STARTED.load(Ordering::Acquire) && NEED_RESCHED.swap(false, Ordering::Relaxed) {
+    if STARTED.load(Ordering::Acquire) && cpu().need_resched.swap(false, Ordering::Relaxed) {
         schedule();
     }
 }
@@ -342,21 +499,110 @@ impl WaitQueue {
 pub fn with_user<R>(f: impl FnOnce(&mut UserCtx) -> R) -> Option<R> {
     let mut g = SCHED.lock();
     let s = g.as_mut()?;
-    let cur = s.current;
+    let cur = cpu().current;
     s.threads.get_mut(&cur)?.user.as_deref_mut().map(f)
 }
 
 /// Mark another thread dead (for exit_group). Its stack is freed later.
+/// If it is running on another CPU right now, that CPU is asked to switch
+/// away; `wait_off_cpu` waits for that.
 pub fn kill(id: ThreadId) {
+    let running_on = {
+        let mut g = SCHED.lock();
+        let Some(s) = g.as_mut() else { return };
+        if id == cpu().current {
+            return;
+        }
+        let Some(t) = s.threads.get_mut(&id) else { return };
+        t.state = State::Dead;
+        let on = t.on_cpu;
+        if !s.zombies.contains(&id) {
+            s.zombies.push(id);
+        }
+        on
+    };
+    if let Some(c) = running_on {
+        kick(c);
+    }
+}
+
+/// Wait until none of `ids` is running on any CPU (after `kill`).
+pub fn wait_off_cpu(ids: &[ThreadId]) {
+    loop {
+        let busy = {
+            let g = SCHED.lock();
+            let Some(s) = g.as_ref() else { return };
+            ids.iter().any(|i| s.threads.get(i).is_some_and(|t| t.on_cpu.is_some()))
+        };
+        if !busy {
+            return;
+        }
+        yield_now();
+        core::hint::spin_loop();
+    }
+}
+
+/// Mark the calling thread dead and return how many live threads its
+/// process has left (one atomic step, so exactly one exiting thread sees 0).
+/// The caller must then call `exit()`.
+pub fn mark_exiting(pid: u32) -> usize {
     let mut g = SCHED.lock();
-    let Some(s) = g.as_mut() else { return };
-    if id == s.current {
+    let s = g.as_mut().unwrap();
+    let cur = cpu().current;
+    s.threads.get_mut(&cur).unwrap().state = State::Dead;
+    s.threads.values().filter(|t| t.state != State::Dead && t.user.as_ref().map(|u| u.pid) == Some(pid)).count()
+}
+
+// ------------------------------------------------------------ TLB shootdown
+
+static FLUSH_CR3: AtomicU64 = AtomicU64::new(0);
+static FLUSH_ACKS: AtomicU32 = AtomicU32::new(0);
+static FLUSH_BUSY: AtomicBool = AtomicBool::new(false);
+
+fn on_flush_ipi(_: usize) {
+    let want = FLUSH_CR3.load(Ordering::Acquire);
+    if arch::cr3() & !0xfff == want {
+        unsafe { arch::set_cr3(arch::cr3()) };
+    }
+    FLUSH_ACKS.fetch_add(1, Ordering::AcqRel);
+}
+
+/// After changing the page tables rooted at `cr3` (already flushed on this
+/// CPU), make every other CPU drop stale entries for it. Call with no
+/// spin lock held; returns once all have flushed.
+pub fn tlb_shootdown(cr3: u64) {
+    let v = FLUSH_VEC.load(Ordering::Relaxed);
+    let n = arch::user::cpu_count();
+    if v == 0 || n <= 1 {
         return;
     }
-    if let Some(t) = s.threads.get_mut(&id) {
-        t.state = State::Dead;
-        s.zombies.push(id);
+    while FLUSH_BUSY.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+        core::hint::spin_loop();
     }
+    FLUSH_CR3.store(cr3 & !0xfff, Ordering::Release);
+    FLUSH_ACKS.store(0, Ordering::Release);
+    let on = arch::interrupts_enabled();
+    arch::interrupts_off(); // stay on this CPU while sending
+    let me = cpu().index as usize;
+    let mut sent = 0;
+    for i in 0..n {
+        if i == me {
+            continue;
+        }
+        if let Some(c) = arch::user::cpu(i) {
+            if i == 0 || c.idle != 0 {
+                arch::apic::send_ipi(c.apic_id, v, 0);
+                sent += 1;
+            }
+        }
+    }
+    if on {
+        arch::interrupts_on();
+    }
+    while FLUSH_ACKS.load(Ordering::Acquire) < sent {
+        core::hint::spin_loop();
+    }
+    FLUSH_BUSY.store(false, Ordering::Release);
 }
 
 /// Ids of all live threads of a process.

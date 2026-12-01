@@ -41,7 +41,6 @@ pub extern "sysv64" fn _start(info: &'static BootInfo) -> ! {
     unsafe {
         arch::init_gdt();
         arch::init_idt();
-        arch::user::init();
     }
 
     let ram = mem::init(info);
@@ -113,8 +112,9 @@ pub extern "sysv64" fn _start(info: &'static BootInfo) -> ! {
     kapi::work::init();
     sched_self_test();
     proc::init_clock();
+    drivers::init(info, &devices); // also starts the other CPUs
+    smp_sched_test();
     run_first_program(&devices, ncpu, ram);
-    drivers::init(info, &devices);
 
     // Prove the timer interrupt is live before claiming boot is complete.
     let t0 = kapi::time::ticks();
@@ -245,4 +245,45 @@ fn panic(info: &PanicInfo) -> ! {
     unsafe { kapi::serial::LOG_LOCK.force_unlock() };
     log!("PANIC: {}", info);
     arch::halt_forever()
+}
+
+/// Every CPU runs scheduler threads: 2 spinning threads per CPU, each
+/// records which CPUs it ran on and bumps a shared counter under a Mutex.
+fn smp_sched_test() {
+    use core::sync::atomic::{AtomicU64, Ordering::SeqCst};
+    static SEEN: AtomicU64 = AtomicU64::new(0);
+    static DONE: AtomicU64 = AtomicU64::new(0);
+    static COUNT: kapi::sync::Mutex<u64> = kapi::sync::Mutex::new(0);
+    fn worker(_: usize) {
+        let end = kapi::time::now_ns() + 60_000_000;
+        while kapi::time::now_ns() < end {
+            let i = arch::interrupts_enabled().then(|| {
+                arch::interrupts_off();
+                let i = arch::user::this_cpu().index;
+                arch::interrupts_on();
+                i
+            });
+            SEEN.fetch_or(1 << (i.unwrap_or(0) & 63), SeqCst);
+            *COUNT.lock() += 1;
+        }
+        DONE.fetch_add(1, SeqCst);
+    }
+    let n = sched::cpu_count() as u64;
+    let t0 = kapi::time::now_ns();
+    for _ in 0..2 * n {
+        sched::spawn("smp-test", worker, 0);
+    }
+    while DONE.load(SeqCst) < 2 * n && kapi::time::now_ns() - t0 < 2_000_000_000 {
+        sched::sleep_ms(10);
+    }
+    let seen = SEEN.load(SeqCst).count_ones() as u64;
+    log!(
+        "sched: SMP {} ({} threads finished, ran on {} of {} CPUs, {} locked increments), {} ms",
+        if DONE.load(SeqCst) == 2 * n && seen == n { "OK" } else { "FAILED" },
+        DONE.load(SeqCst),
+        seen,
+        n,
+        *COUNT.lock(),
+        (kapi::time::now_ns() - t0) / 1_000_000
+    );
 }

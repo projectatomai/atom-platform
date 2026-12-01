@@ -3,6 +3,7 @@
 
 use crate::kapi::mem::{self, phys_to_virt, PAGE};
 use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
 
 const P: u64 = 1;
 const W: u64 = 2;
@@ -34,6 +35,9 @@ pub struct AddressSpace {
     ranges: BTreeMap<u64, u64>,
     pub brk_start: u64,
     pub brk_end: u64,
+    /// Frames unmapped but not yet freed: other CPUs may still hold TLB
+    /// entries for them until the caller's shootdown.
+    freed: Vec<u64>,
 }
 
 fn up(x: u64) -> u64 {
@@ -67,7 +71,7 @@ impl AddressSpace {
             core::ptr::write_bytes(dst, 0, 256);
             core::ptr::copy_nonoverlapping(src.add(256), dst.add(256), 256);
         }
-        Some(AddressSpace { pml4, ranges: BTreeMap::new(), brk_start: 0, brk_end: 0 })
+        Some(AddressSpace { pml4, ranges: BTreeMap::new(), brk_start: 0, brk_end: 0, freed: Vec::new() })
     }
 
     /// Page-table entry for `va`, creating tables if asked.
@@ -184,7 +188,7 @@ impl AddressSpace {
                 unsafe {
                     if *e & P != 0 {
                         if *e & OWNED != 0 {
-                            mem::free_frames(*e & ADDR, 1);
+                            self.freed.push(*e & ADDR);
                         }
                         *e = 0;
                         core::arch::asm!("invlpg [{}]", in(reg) va);
@@ -194,6 +198,12 @@ impl AddressSpace {
             va += PAGE;
         }
         self.release(start, end);
+    }
+
+    /// Frames unmapped since the last call; free them after the TLB
+    /// shootdown.
+    pub fn take_freed(&mut self) -> Vec<u64> {
+        core::mem::take(&mut self.freed)
     }
 
     /// Change protection of mapped pages in the range.
@@ -281,6 +291,9 @@ impl AddressSpace {
             }
         }
         mem::free_frames(self.pml4, 1);
+        for f in self.freed.drain(..) {
+            mem::free_frames(f, 1);
+        }
         self.pml4 = 0;
         self.ranges.clear();
     }

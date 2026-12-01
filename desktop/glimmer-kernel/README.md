@@ -39,13 +39,13 @@ tools/run-vm.sh OUT unsigned-secure  # must be refused by the firmware
 | PCI Express | ECAM from ACPI MCFG, capabilities, BAR sizing and mapping, MSI and MSI-X programming. |
 | NVIDIA | For any NVIDIA display device: map BAR0, read chip (`PMC_BOOT_42`), VRAM and PCIe link. Not yet run on real hardware. |
 | Firmware files | The loader reads `\glimmer\modules\**` from the boot partition; the kernel finds them by name (`kapi::modules::get`). |
-| Threads | Preemptive scheduler: a thread that never yields is preempted; sleep, wait queue wake-up, deferred work and timers (with cancel) all pass the boot self-test. |
-| Linux programs | An unmodified, statically linked glibc program (`tools/hello.c`: printf, malloc, a pthread, floating point) runs in ring 3 and exits 0. Own page tables per process, SYSCALL entry, SSE state per thread, futexes, clone, user faults end the process. |
+| Threads | Preemptive scheduler on every CPU (8 of 8 in the VM): one shared run queue, a per-CPU idle thread and timer, reschedule and TLB-shootdown IPIs. A thread that never yields is preempted; sleep, wait queue wake-up, deferred work and timers (with cancel) pass the boot self-test, and 16 spinning threads sharing a Mutex ran on all 8 CPUs. |
+| Linux programs | Unmodified glibc programs run in ring 3 and exit 0: static (`tools/hello.c`: printf, malloc, a pthread, floating point) and dynamic (`tools/hello-dyn.c` through `ld-linux`: dlopen libm, call it from a pthread). Own page tables per process, SYSCALL entry, SSE state per thread, futexes, clone, user faults end the process. |
 | Firmware runtime | Runtime services moved to the direct map (`SetVirtualAddressMap`); the kernel read `SecureBoot=1` back through them. |
 | Interface | The Glimmer screen with anti-aliased Inter text. |
 | Secure Boot | Signed: boots with Secure Boot enforcing (`SecureBoot=1`). Unsigned: the firmware refuses it (`Access Denied`). |
 
-Not yet: other CPUs, signals, fork/exec, dynamically linked programs (needs the CUDA thread's next step), writable files. x2APIC mode has not been exercised (the VM CPU has no x2APIC).
+Not yet: signals, fork/exec, writable files. Interrupts from devices all go to the boot CPU. x2APIC mode has not been exercised (the VM CPU has no x2APIC).
 
 ## Kernel API for drivers (`kernel/src/kapi`)
 
@@ -61,7 +61,7 @@ Not yet: other CPUs, signals, fork/exec, dynamically linked programs (needs the 
 | Locking | `sync::SpinLock<T>` (disables interrupts while held) |
 | Firmware files | `modules::get("nvidia/620.70.06/gsp_ga10x.bin") -> Option<&[u8]>`. The loader reads everything under `\glimmer\modules\` on the boot partition (sub-folders kept as `/` paths). Not yet hash-checked by the loader; GSP images are verified by the GPU itself. |
 | Firmware variables, reset | `uefi::get_variable(name, guid, buf)`, `uefi::set_variable(name, guid, attrs, data)`, `uefi::reset(0 cold / 1 warm / 2 off)`. The loader moves runtime services into the direct map. |
-| Threads | `sched::spawn(name, fn(usize), arg)`, `yield_now()`, `sleep_ms(ms)`, `exit()`, `WaitQueue::{wait_while(cond), wake_one, wake_all}`. Preemptive, 10 ms slices. The boot thread becomes the idle thread and must not block after start-up. |
+| Threads | `sched::spawn(name, fn(usize), arg)`, `spawn_on(cpu, ...)` (pinned), `yield_now()`, `sleep_ms(ms)`, `exit()`, `current()`, `cpu_count()`, `WaitQueue::{wait_while(cond), wake_one, wake_all}`. Preemptive, 10 ms slices, threads move between CPUs. The boot thread becomes CPU 0's idle thread and must not block after start-up. `sched::tlb_shootdown(cr3)` after changing a live address space. `arch::user::this_cpu()` is the per-CPU block (interrupts off while using it). |
 | Deferred work, timers | `work::queue(fn(usize), arg)` (safe from interrupts), `work::after(ns, fn, arg) -> TimerId`, `work::cancel(id)`. Callbacks run on the `worker` thread and may sleep. |
 | Polling | `drivers::poll()` runs from the idle loop at least every tick (100 Hz). Never block in it. |
 | Logging | `log!(...)`: serial, plus the in-memory console the interface can show |
