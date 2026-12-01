@@ -5,6 +5,7 @@
 
 pub mod hal;
 pub mod nvidia;
+pub mod smp;
 pub mod update;
 pub mod watchdog;
 
@@ -23,6 +24,8 @@ fn status(lines: impl IntoIterator<Item = String>) {
 /// Start every driver. Called once, with interrupts enabled.
 pub fn init(info: &BootInfo, devices: &[Device]) {
     let _ = info;
+    status([smp::init(info.rsdp)]);
+    smp::self_test();
     status([update::init(info)]);
     // Armed last: from here on the polling loop must keep it fed.
     status([watchdog::init(devices, 40)]);
