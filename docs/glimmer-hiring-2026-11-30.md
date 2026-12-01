@@ -11,6 +11,7 @@ We read every resume that comes in, in the order it arrives, and interview in th
 - We interview applicants who meet the requirements, in the order they applied. The interview checks that the person can do the job and fits how we work. It isn't a contest against other candidates.
 - The first applicant who passes the interview is offered the role. If they decline or don't pass, we move to the next applicant in line.
 - The order, the requirements and the interview are the same for everyone.
+- Jobs are posted only on our own websites (the Pay and pricing page on each site). They aren't shared on job boards or anywhere else.
 
 ## Mistakes: we correct, we don't count strikes
 
