@@ -67,6 +67,20 @@ Not yet: other CPUs, signals, fork/exec, dynamically linked programs (needs the 
 | Logging | `log!(...)`: serial, plus the in-memory console the interface can show |
 | CPUs | `arch::apic::{id, send_ipi(apic_id, vector, mode)}` (mode 5 INIT, 6 start-up), `acpi::cpus(rsdp, &mut ids)` |
 
+## Hardware drivers (`kernel/src/drivers/`, VM-tested 2026-12-01)
+
+All drivers reach the kernel through `drivers/hal.rs` and are polled from `drivers::poll` for now (MSI-X next). One QEMU run with 4 CPUs, NVMe, xHCI and an igb NIC brings everything up together.
+
+| Driver | Proven in the VM | Not yet / untested on Gojira |
+|---|---|---|
+| `smp/` | Every MADT CPU starts (8 of 8), own GDT/TSS/LAPIC, parallel work checksum | APs wait for `run_on()` work; they join the scheduler once it has per-CPU run queues |
+| `usb/`, `input.rs` | xHCI, USB 2/3 ports, boot keyboard and mouse, hubs two levels deep, hot-plug/unplug, stall recovery. Interface reads `input::next()` | Firmware handoff path, report-protocol-only devices (some gaming mice, media keys), real USB 3 hubs |
+| `storage/` | NVMe (PRP lists, several controllers and namespaces, 4 KiB blocks), GPT with backup fallback, FAT32 read/write, ext4 read; CRC32s match the host; `fsck.fat` clean | Real SN850X, power states, LVM/LUKS on the Linux disk, ext4 journal replay |
+| `net/` | Intel e1000e and igb, DHCP, ARP, ping, TCP client and server (200 KB transfer, retransmits under 1-in-40 loss), HTTP 500 KB to curl | igc (I225/I226) and I219 paths written but never run; DNS answers (no resolver in our test box); boot waits up to 11 s for link and DHCP on an unplugged port |
+| `update/`, `watchdog.rs` | See A/B updates below | TCO on Gojira's PCH |
+
+Storage safety: a whole disk is never writable. Writes are allowed only to partitions with Glimmer's own type GUID (`470E63DF-9A6F-424B-A70B-D8AB1AC7D260`) and under `\EFI\GLIMMER\` on the EFI System Partition, checked byte by byte in the block layer. Gojira's current Linux install stays read-only.
+
 ## A/B updates and the watchdog
 
 `ab-boot/` is the file the firmware starts on an installed system (`\EFI\BOOT\BOOTX64.EFI`). It reads the A/B state from the `GlimmerBoot` UEFI variable, spends one of a trial slot's two tries *before* booting it, and starts `\EFI\GLIMMER\slot-a.efi` or `slot-b.efi` (each a signed loader+kernel) with the firmware's `LoadImage`, so Secure Boot checks every update. A missing, corrupt or unsigned slot is refused and the other slot boots. If nothing boots, it returns to the firmware's next boot entry (on Gojira, the Linux Glimmer).
