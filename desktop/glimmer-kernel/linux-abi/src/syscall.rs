@@ -58,8 +58,8 @@ pub struct Linux<C: ProcessCore> {
     pub cwd: String,
     /// 64 slots of 32-byte `struct kernel_sigaction`.
     sigactions: Vec<[u8; 32]>,
-    sigmask: u64,
-    clear_child_tid: u64,
+    /// Per-thread signal masks, keyed by tid.
+    sigmask: alloc::collections::BTreeMap<u32, u64>,
     nonblock: Vec<i32>,
     timerfds: Vec<i32>,
 }
@@ -93,8 +93,7 @@ impl<C: ProcessCore> Linux<C> {
             exe_path: String::from(exe_path),
             cwd: String::from("/"),
             sigactions: alloc::vec![[0u8; 32]; 65],
-            sigmask: 0,
-            clear_child_tid: 0,
+            sigmask: alloc::collections::BTreeMap::new(),
             nonblock: Vec::new(),
             timerfds: Vec::new(),
         }
@@ -464,7 +463,7 @@ impl<C: ProcessCore> Linux<C> {
                 _ => Err(EINVAL),
             },
             nr::SET_TID_ADDRESS => {
-                self.clear_child_tid = a[0];
+                self.core.set_clear_child_tid(a[0]);
                 Ok(self.core.tid() as i64)
             }
             nr::SET_ROBUST_LIST => Ok(0),
@@ -474,11 +473,9 @@ impl<C: ProcessCore> Linux<C> {
             nr::FORK | nr::VFORK | nr::EXECVE | nr::WAIT4 => Err(ENOSYS),
             nr::FUTEX => self.sys_futex(a[0], a[1], a[2], a[3]),
             nr::EXIT => {
-                if self.clear_child_tid != 0 {
-                    let _ = self.core.write_user(self.clear_child_tid, &0u32.to_le_bytes());
-                    self.core.futex_wake(self.clear_child_tid, 1);
-                }
-                self.core.exit_thread(a[0] as i32)
+                let tid = self.core.tid();
+                self.sigmask.remove(&tid);
+                self.core.exit_thread(a[0] as i32) // the core clears and wakes clear_child_tid
             }
             nr::EXIT_GROUP => self.core.exit_group(a[0] as i32),
             nr::GETPID => Ok(self.core.pid() as i64),
@@ -580,19 +577,22 @@ impl<C: ProcessCore> Linux<C> {
                 Ok(0)
             }
             nr::RT_SIGPROCMASK => {
+                let tid = self.core.tid();
+                let cur = self.sigmask.get(&tid).copied().unwrap_or(0);
                 if a[2] != 0 {
-                    self.core.write_user(a[2], &self.sigmask.to_le_bytes())?;
+                    self.core.write_user(a[2], &cur.to_le_bytes())?;
                 }
                 if a[1] != 0 {
                     let mut b = [0u8; 8];
                     self.core.read_user(a[1], &mut b)?;
                     let set = u64::from_le_bytes(b);
-                    self.sigmask = match a[0] {
-                        0 => self.sigmask | set,
-                        1 => self.sigmask & !set,
+                    let new = match a[0] {
+                        0 => cur | set,
+                        1 => cur & !set,
                         2 => set,
                         _ => return Err(EINVAL),
                     };
+                    self.sigmask.insert(tid, new);
                 }
                 Ok(0)
             }

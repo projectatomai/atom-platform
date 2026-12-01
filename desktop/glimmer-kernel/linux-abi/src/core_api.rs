@@ -42,6 +42,14 @@ pub struct NewThread {
     pub parent_tid: u64,
 }
 
+/// Reentrancy contract: the kernel keeps one `Linux<C>` per process behind
+/// a sleeping mutex and releases it while a thread blocks in `futex_wait`,
+/// `sleep_ns` or `yield_now`, so another thread may run a syscall meanwhile.
+/// The personality therefore keeps no per-thread state in `Linux` (that
+/// lives in the core or in maps keyed by `tid()`), holds no `RefCell`
+/// borrow across those calls, and after one returns touches only locals and
+/// `self.core` (re-reading shared fields such as the fd table is fine,
+/// caching them across the call is not).
 pub trait ProcessCore {
     // Identity and time.
     fn pid(&self) -> u32;
@@ -68,6 +76,9 @@ pub trait ProcessCore {
 
     // Threads.
     fn set_fs_base(&mut self, base: u64);
+    /// `set_tid_address`: the calling thread's clear-tid address, cleared
+    /// and futex-woken by the core when the thread exits. Per thread.
+    fn set_clear_child_tid(&mut self, _addr: u64) {}
     fn spawn_thread(&mut self, t: NewThread) -> Result<u32, Errno>;
     fn exit_thread(&mut self, code: i32) -> !;
     fn exit_group(&mut self, code: i32) -> !;
