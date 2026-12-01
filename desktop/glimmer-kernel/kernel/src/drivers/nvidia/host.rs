@@ -334,7 +334,11 @@ impl Host for KernelHost {
     }
 
     fn in_interrupt(&self) -> bool {
-        IN_IRQ.load(SeqCst) != 0
+        IN_IRQ.load(SeqCst) != 0 || crate::kapi::irq::in_interrupt()
+    }
+
+    fn wall_ns(&self) -> u64 {
+        crate::proc::unix_now_ns()
     }
 
     fn random(&self, buf: &mut [u8]) {
