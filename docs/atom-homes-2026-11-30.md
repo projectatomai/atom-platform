@@ -8,7 +8,7 @@ ATOM Homes is a for-profit house company that prints low-cost homes. Every Proje
 
 ## Land strategy
 
-Same approach as ATOM Services: we don't compete for expensive property. ATOM Homes buys cheap land and makes it valuable by building on it: printed homes, utilities, solar and the services that come with them. The value we create goes into the homes we sell.
+Same approach as ATOM Services: we don't compete for expensive property. ATOM Homes buys cheap land and builds affordable homes on it: printed homes, utilities, solar and the services that come with them. Low land cost goes straight into a lower home price, so the homes stay affordable.
 
 ## The house
 
