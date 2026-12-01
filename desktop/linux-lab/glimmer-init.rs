@@ -30,6 +30,8 @@ extern "C" {
     fn sethostname(name: *const i8, len: usize) -> i32;
     fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
     fn sync();
+    fn mknod(path: *const i8, mode: u32, dev: u64) -> i32;
+    fn reboot(cmd: i32) -> i32;
 }
 
 const SESSION_UID: u32 = 1000;
@@ -38,8 +40,8 @@ const UPDATER_UID: u32 = 1002;
 const RELEASES: &str = "/data/releases";
 const UPDATES: &str = "/run/glimmer/updates"; // session <-> updater handshake
 const KERNEL: &str = "6.8.0-142-generic";
-const MODULES: [&str; 3] = ["psmouse", "i6300esb", "nls_iso8859-1"];
-const EFI_LOADER_GUID: &str = "4a67b082-0a4c-41cf-b6c7-440b29bb8c4f";
+const GPU_GID: u32 = 1004;
+const BOOT_LOG: &str = "/run/glimmer/boot.log";
 const EFI_GLOBAL_GUID: &str = "8be4df61-93ca-11d2-aa0d-00e098032b8c";
 const HOME: &str = "/run/glimmer/home";
 const READY: &str = "/run/glimmer/home/ready";
@@ -50,12 +52,19 @@ const WATCHDOG_SECONDS: i32 = 30;
 fn c(s: &str) -> CString { CString::new(s).unwrap() }
 
 fn log(msg: &str) {
-    // The console is the serial port in the VM; keep every line greppable.
+    // The console (serial in the VM, screen on hardware) plus a log file maintenance can read.
     if let Ok(mut f) = fs::OpenOptions::new().write(true).open("/dev/console") {
         let _ = writeln!(f, "[glimmer] {msg}");
     } else {
         eprintln!("[glimmer] {msg}");
     }
+    if let Ok(mut f) = fs::OpenOptions::new().append(true).open(BOOT_LOG) {
+        let _ = writeln!(f, "{msg}");
+    }
+}
+
+fn test_fault() -> Option<String> {
+    cmdline_flag("glimmer.test").or_else(|| fs::read_to_string("/etc/glimmer/test-fault").ok().map(|t| t.trim().to_string()))
 }
 
 fn cmdline_flag(name: &str) -> Option<String> {
@@ -81,21 +90,34 @@ fn pid1() -> ! {
     mount_fs("tmpfs", "/tmp", "tmpfs", NOSUID | NODEV, "mode=1777");
     let name = "glimmer";
     unsafe { sethostname(c(name).as_ptr(), name.len()); }
+    let _ = fs::create_dir_all("/run/glimmer");
+    if fs::write(BOOT_LOG, "").is_ok() {
+        let _ = fs::set_permissions(BOOT_LOG, std::os::unix::fs::PermissionsExt::from_mode(0o644));
+    }
     log("PID1 up: no OS login, Glimmer ID is the only user account surface.");
 
-    if cmdline_flag("glimmer.test").as_deref() == Some("panic") {
+    if test_fault().as_deref() == Some("panic") {
         log("TEST FAULT: init exits on purpose to simulate a broken boot.");
         process::exit(1);
     }
-    for m in MODULES { load_module(m); }
+    for m in fs::read_to_string("/etc/glimmer/modules").unwrap_or_default().lines().filter(|l| !l.trim().is_empty()) {
+        load_module(m.trim());
+    }
+    gpu_nodes();
     network();
+    if cmdline_flag("glimmer.mode").as_deref() == Some("install") {
+        spawn(Command::new("/init").arg("sshd"), "sshd");
+        install();
+        loop { sleep(Duration::from_secs(3600)); }
+    }
+    sleep(Duration::from_secs(2)); // let USB input devices enumerate
     prepare_session_devices();
     data_partition();
 
     let me = "/init";
     spawn(Command::new(me).arg("bootd"), "bootd");
     spawn(Command::new(me).arg("updated").uid(UPDATER_UID).gid(UPDATER_UID), "updated (uid 1002)");
-    if cmdline_flag("glimmer.test").as_deref() == Some("nossh") {
+    if test_fault().as_deref() == Some("nossh") {
         log("TEST FAULT: SSH service deliberately not started.");
     } else {
         spawn(Command::new(me).arg("sshd"), "sshd");
@@ -142,13 +164,16 @@ fn start_session() -> Option<u32> {
     }
 }
 
-fn load_module(name: &str) {
-    let path = format!("/lib/modules/{KERNEL}/{name}.ko");
+fn load_module(rel: &str) {
+    let path = format!("/lib/modules/{KERNEL}/{rel}");
+    let name = Path::new(rel).file_stem().and_then(|s| s.to_str()).unwrap_or(rel).to_string();
     match fs::File::open(&path) {
         Ok(f) => {
             let rc = unsafe { syscall(313, f.as_raw_fd() as i64, c("").as_ptr(), 0i64) }; // finit_module
-            if rc != 0 { log(&format!("module {name}: load failed ({})", io::Error::last_os_error())); }
-            else { log(&format!("module {name}: loaded (kernel verified its signature)")); }
+            let err = io::Error::last_os_error();
+            if rc == 0 { log(&format!("module {name}: loaded (kernel verified its signature)")); }
+            else if err.raw_os_error() == Some(17) { } // already loaded
+            else { log(&format!("module {name}: not loaded ({err})")); }
         }
         Err(e) => log(&format!("module {name}: missing ({e})")),
     }
@@ -187,7 +212,32 @@ fn data_partition() {
     log(&format!("data: {dev} mounted at /data (nosuid,nodev,noexec)"));
 }
 
-// ---- lab network: QEMU user networking (10.0.2.15/24 via 10.0.2.2) ----
+// ---- GPU device nodes (no udev): /dev/nvidia* for the gpu group ----
+
+fn makedev(major: u64, minor: u64) -> u64 {
+    ((major & 0xfffff000) << 32) | ((major & 0xfff) << 8) | ((minor & 0xffffff00) << 12) | (minor & 0xff)
+}
+
+fn gpu_nodes() {
+    let Ok(gpus) = fs::read_dir("/proc/driver/nvidia/gpus") else { log("gpu: NVIDIA driver not active (no NVIDIA GPU, or the module did not load)"); return };
+    let count = gpus.count() as u64;
+    let devices = fs::read_to_string("/proc/devices").unwrap_or_default();
+    let uvm = devices.lines().find_map(|l| l.strip_suffix(" nvidia-uvm").and_then(|n| n.trim().parse::<u64>().ok()));
+    let mut nodes = vec![("/dev/nvidiactl".to_string(), 195, 255)];
+    for i in 0..count { nodes.push((format!("/dev/nvidia{i}"), 195, i)); }
+    if let Some(m) = uvm { nodes.push(("/dev/nvidia-uvm".into(), m, 0)); nodes.push(("/dev/nvidia-uvm-tools".into(), m, 1)); }
+    for (path, major, minor) in &nodes {
+        unsafe {
+            mknod(c(path).as_ptr(), 0o020660, makedev(*major, *minor));
+            chown(c(path).as_ptr(), 0, GPU_GID);
+        }
+        let _ = fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o660));
+    }
+    let version = fs::read_to_string("/proc/driver/nvidia/version").unwrap_or_default();
+    log(&format!("gpu: {count} NVIDIA GPU(s); {}", version.lines().next().unwrap_or("").trim()));
+}
+
+// ---- network: static, from glimmer.net=IP/PREFIX,GATEWAY (default: QEMU user networking) ----
 
 fn sockaddr(ip: [u8; 4]) -> [u8; 16] {
     let mut s = [0u8; 16];
@@ -202,7 +252,20 @@ fn ifreq(name: &str) -> [u8; 40] {
     r
 }
 
+fn ipv4(text: &str) -> Option<[u8; 4]> {
+    let parts: Vec<u8> = text.split('.').filter_map(|p| p.parse().ok()).collect();
+    parts.try_into().ok()
+}
+
 fn network() {
+    let spec = cmdline_flag("glimmer.net").unwrap_or("10.0.2.15/24,10.0.2.2".into());
+    let (cidr, gw) = spec.split_once(',').unwrap_or((spec.as_str(), ""));
+    let (ip, prefix) = cidr.split_once('/').unwrap_or((cidr, "24"));
+    let (Some(ip), Some(gw), Ok(prefix)) = (ipv4(ip), ipv4(gw), prefix.parse::<u32>()) else { log(&format!("network: bad glimmer.net={spec}")); return };
+    let mask = (u32::MAX.checked_shl(32 - prefix).unwrap_or(0)).to_be_bytes();
+    if let Some(dns) = cmdline_flag("glimmer.dns") { let _ = fs::write("/etc/resolv.conf", format!("nameserver {dns}\n")); }
+    let t = Instant::now();
+    while !Path::new("/sys/class/net/eth0").exists() && t.elapsed() < Duration::from_secs(15) { sleep(Duration::from_millis(250)); }
     let fd = unsafe { socket(2, 2, 0) };
     if fd < 0 { log("network: no socket"); return; }
     let up = |name: &str| {
@@ -213,20 +276,21 @@ fn network() {
     };
     up("lo");
     let mut addr = ifreq("eth0");
-    addr[16..32].copy_from_slice(&sockaddr([10, 0, 2, 15]));
+    addr[16..32].copy_from_slice(&sockaddr(ip));
     let a = unsafe { ioctl(fd, 0x8916, addr.as_mut_ptr()) }; // SIOCSIFADDR
-    let mut mask = ifreq("eth0");
-    mask[16..32].copy_from_slice(&sockaddr([255, 255, 255, 0]));
-    unsafe { ioctl(fd, 0x891c, mask.as_mut_ptr()); } // SIOCSIFNETMASK
+    let mut m = ifreq("eth0");
+    m[16..32].copy_from_slice(&sockaddr(mask));
+    unsafe { ioctl(fd, 0x891c, m.as_mut_ptr()); } // SIOCSIFNETMASK
     let ok = a == 0 && up("eth0");
+    sleep(Duration::from_secs(2)); // link negotiation before the route
     let mut route = [0u8; 120]; // struct rtentry on x86-64
     route[8..24].copy_from_slice(&sockaddr([0, 0, 0, 0]));
-    route[24..40].copy_from_slice(&sockaddr([10, 0, 2, 2]));
+    route[24..40].copy_from_slice(&sockaddr(gw));
     route[40..56].copy_from_slice(&sockaddr([0, 0, 0, 0]));
     route[56] = 1 | 2; // RTF_UP | RTF_GATEWAY
     let r = unsafe { ioctl(fd, 0x890B, route.as_mut_ptr()) }; // SIOCADDRT
     unsafe { close(fd); }
-    log(&format!("network: eth0 10.0.2.15/24 {} default route {}", if ok { "up" } else { "FAILED" }, if r == 0 { "set" } else { "missing" }));
+    log(&format!("network: eth0 {spec} {} {}", if ok { "up" } else { "FAILED" }, if r == 0 { "routed" } else { "no route" }));
 }
 
 // ---------- bootd: watchdog, health and boot blessing ----------
@@ -259,17 +323,6 @@ fn session_healthy() -> bool {
     Path::new("/tmp/.X11-unix/X0").exists() && Path::new(READY).exists()
 }
 
-fn guid_text(b: &[u8]) -> String {
-    format!("{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{}",
-        b[3], b[2], b[1], b[0], b[5], b[4], b[7], b[6], b[8], b[9],
-        b[10..16].iter().map(|x| format!("{x:02x}")).collect::<String>())
-}
-
-// Find a partition by its GPT unique GUID (the ESP the loader came from).
-fn esp_device(part_uuid: &str) -> Option<String> {
-    gpt_find(|e| guid_text(&e[16..32]) == part_uuid)
-}
-
 // Find a partition by its GPT name (the data partition).
 fn partition_by_name(name: &str) -> Option<String> {
     gpt_find(|e| utf16(&e[56..128]) == name)
@@ -297,31 +350,68 @@ fn gpt_find(matches: impl Fn(&[u8]) -> bool) -> Option<String> {
     None
 }
 
-fn bless() -> Result<String, String> {
-    let Some(raw) = efivar("LoaderBootCountPath", EFI_LOADER_GUID) else {
-        return Ok("not a trial boot; nothing to bless".into());
-    };
-    let counted = utf16(&raw).replace('\\', "/");
-    let uuid = efivar("LoaderDevicePartUUID", EFI_LOADER_GUID).map(|v| utf16(&v).to_lowercase()).ok_or("no LoaderDevicePartUUID")?;
-    let dev = esp_device(&uuid).ok_or("boot partition not found")?;
-    if !mount_fs(&dev, "/run/esp", "vfat", 2 | 4 | 8, "codepage=437,utf8=1,flush") {
+// ---- A/B slots: GRUB reads /glimmer/grubenv on the ESP (slot_good, trial_slot, trial_tries) ----
+
+const ESP_MOUNT: &str = "/run/esp";
+const GRUBENV: &str = "/run/esp/glimmer/grubenv";
+
+fn mount_esp() -> Result<(), String> {
+    let dev = partition_by_name("glimmer-esp").ok_or("no glimmer-esp partition")?;
+    let _ = fs::create_dir_all(ESP_MOUNT);
+    if !mount_fs(&dev, ESP_MOUNT, "vfat", 2 | 4 | 8, "codepage=437,utf8=1,flush") {
         return Err(format!("could not mount {dev}: {}", io::Error::last_os_error()));
     }
-    let file = Path::new(&counted);
-    let base = file.file_name().and_then(|n| n.to_str()).ok_or("bad path")?;
-    let plus = base.rfind('+').ok_or("no counter in name")?;
-    let blessed = format!("{}{}", &base[..plus], &base[base.rfind('.').unwrap_or(base.len())..]);
-    let dir = Path::new("/run/esp").join(file.parent().unwrap().strip_prefix("/").unwrap_or(file.parent().unwrap()));
-    let result = fs::rename(dir.join(base), dir.join(&blessed));
-    unsafe { sync(); umount2(c("/run/esp").as_ptr(), 0); }
-    result.map_err(|e| e.to_string())?;
-    Ok(format!("{base} -> {blessed}"))
+    Ok(())
+}
+
+fn unmount_esp() { unsafe { sync(); umount2(c(ESP_MOUNT).as_ptr(), 0); } }
+
+fn grubenv_read() -> Vec<(String, String)> {
+    fs::read_to_string(GRUBENV).unwrap_or_default().lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())))
+        .collect()
+}
+
+fn grubenv_get(env: &[(String, String)], key: &str) -> String {
+    env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default()
+}
+
+// Rewrite the 1024-byte block in place so GRUB's save_env keeps working on the same sectors.
+fn grubenv_write(vars: &[(&str, &str)]) -> Result<(), String> {
+    let mut block = String::from("# GRUB Environment Block\n");
+    for (k, v) in vars { block.push_str(&format!("{k}={v}\n")); }
+    if block.len() > 1024 { return Err("grubenv too large".into()); }
+    block.push_str(&"#".repeat(1024 - block.len()));
+    let mut f = fs::OpenOptions::new().write(true).open(GRUBENV).map_err(|e| e.to_string())?;
+    f.write_all(block.as_bytes()).and_then(|_| f.sync_all()).map_err(|e| e.to_string())
+}
+
+fn slot_state() -> (String, Vec<(String, String)>) {
+    let slot = cmdline_flag("glimmer.slot").unwrap_or_default();
+    let env = if mount_esp().is_ok() { let e = grubenv_read(); unmount_esp(); e } else { Vec::new() };
+    (slot, env)
+}
+
+fn bless(slot: &str) -> Result<String, String> {
+    mount_esp()?;
+    let env = grubenv_read();
+    let result = if grubenv_get(&env, "trial_slot") == slot && !slot.is_empty() {
+        grubenv_write(&[("slot_good", slot), ("trial_slot", ""), ("trial_tries", "0"), ("trial_failed", "")])
+            .map(|_| format!("slot {slot} is now the known-good slot"))
+    } else {
+        Ok(format!("slot {slot} was not a trial; nothing to bless"))
+    };
+    unmount_esp();
+    result
 }
 
 fn bootd() {
-    let trial = efivar("LoaderBootCountPath", EFI_LOADER_GUID).map(|v| utf16(&v));
-    let entry = efivar("LoaderEntrySelected", EFI_LOADER_GUID).map(|v| utf16(&v)).unwrap_or("?".into());
-    log(&format!("bootd: entry {entry}; Secure Boot {}; trial {}", secure_boot(), trial.as_deref().unwrap_or("no")));
+    let (slot, env) = slot_state();
+    let trial = !slot.is_empty() && grubenv_get(&env, "trial_slot") == slot;
+    let failed = grubenv_get(&env, "trial_failed");
+    log(&format!("bootd: slot {}; Secure Boot {}; trial {}{}", if slot.is_empty() { "?" } else { &slot }, secure_boot(),
+        if trial { "yes" } else { "no" }, if failed.is_empty() { String::new() } else { format!("; FELL_BACK: trial slot {failed} failed and was abandoned") }));
     let mut dog = fs::OpenOptions::new().write(true).custom_flags(0x80000).open("/dev/watchdog").ok();
     match &dog {
         Some(f) => {
@@ -332,32 +422,186 @@ fn bootd() {
         None => log("bootd: NO watchdog device; a stuck system will not restart"),
     }
     let start = Instant::now();
-    let mut healthy_logged = false;
+    let mut healthy = false;
     loop {
-        if healthy_logged {
+        if healthy {
             // Blessed: keep the watchdog fed while this service runs; a hung system still resets.
             if let Some(f) = dog.as_mut() { let _ = f.write_all(b"k"); }
+            boot_update_poll(&slot);
             sleep(Duration::from_secs(10));
             continue;
         }
         let (s, x) = (ssh_healthy(), session_healthy());
-        if s && x && !healthy_logged {
-            healthy_logged = true;
+        if s && x {
+            healthy = true;
             log(&format!("HEALTH_OK after {}s: Glimmer session up, SSH answering", start.elapsed().as_secs()));
-            let outcome = match bless() {
+            let outcome = match bless(&slot) {
                 Ok(m) => format!("BOOT_BLESSED: {m}"),
                 Err(e) => format!("BLESS_FAILED: {e}"),
             };
             log(&outcome);
-            let _ = fs::write(STATUS, format!("health=ok\n{outcome}\n"));
+            let _ = fs::write(STATUS, format!("health=ok\nslot={slot}\n{outcome}\n"));
         }
-        let give_up = trial.is_some() && !healthy_logged && start.elapsed() > HEALTH_DEADLINE;
-        if give_up {
+        if trial && !healthy && start.elapsed() > HEALTH_DEADLINE {
             log(&format!("HEALTH_FAILED: session={x} ssh={s}; trial boot not blessed; stopping watchdog pings so the machine restarts"));
+            let _ = fs::write(STATUS, format!("health=failed\nslot={slot}\n"));
             loop { sleep(Duration::from_secs(60)); }
         }
         if let Some(f) = dog.as_mut() { let _ = f.write_all(b"k"); }
-        sleep(Duration::from_secs(if healthy_logged { 10 } else { 5 }));
+        sleep(Duration::from_secs(5));
+    }
+}
+
+// ---- kernel/boot updates: signed bundle -> inactive slot -> trial boot with automatic fallback ----
+
+fn verify_signed(raw: &[u8], work: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
+    if raw.len() < 64 + 1024 { return Err("bundle too small".into()); }
+    let (sig, tar) = raw.split_at(64);
+    let _ = fs::remove_dir_all(work);
+    fs::create_dir_all(work).map_err(|e| e.to_string())?;
+    fs::write(format!("{work}/sig"), sig).map_err(|e| e.to_string())?;
+    fs::write(format!("{work}/tar"), tar).map_err(|e| e.to_string())?;
+    let ok = Command::new("/usr/bin/openssl")
+        .args(["pkeyutl", "-verify", "-pubin", "-inkey", "/etc/glimmer/release-pub.pem", "-rawin", "-in", &format!("{work}/tar"), "-sigfile", &format!("{work}/sig")])
+        .env_clear().stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+    let _ = fs::remove_dir_all(work);
+    if !ok { return Err("signature does not match the release controller key".into()); }
+    untar(tar)
+}
+
+fn boot_update_poll(slot: &str) {
+    let path = "/data/incoming/boot.bundle";
+    if !Path::new(path).exists() { return; }
+    let outcome = stage_boot(path, slot);
+    let _ = fs::remove_file(path);
+    match outcome {
+        Ok(next) => {
+            log(&format!("BOOT_UPDATE_STAGED: verified kernel/initrd written to slot {next}; rebooting into it as a trial (2 tries, then automatic fallback to {slot})"));
+            sleep(Duration::from_secs(3));
+            unsafe { sync(); reboot(0x01234567); }
+        }
+        Err(e) => log(&format!("BOOT_UPDATE_REJECTED: {e}")),
+    }
+}
+
+fn stage_boot(path: &str, slot: &str) -> Result<String, String> {
+    let raw = fs::read(path).map_err(|e| e.to_string())?;
+    let files = verify_signed(&raw, "/run/glimmer/bootwork")?;
+    let get = |n: &str| files.iter().find(|(f, _)| f == n).map(|(_, d)| d.clone());
+    let manifest = String::from_utf8_lossy(&get("MANIFEST").ok_or("no MANIFEST")?).to_string();
+    let field = |k: &str| manifest.lines().find_map(|l| l.strip_prefix(&format!("{k}=")).map(str::to_string));
+    if field("compat").as_deref() != Some("glimmer-boot-1") { return Err("not a boot bundle".into()); }
+    let generation: u64 = field("generation").and_then(|g| g.parse().ok()).ok_or("bad generation")?;
+    let highest: u64 = fs::read_to_string("/data/boot-highest").ok().and_then(|t| t.trim().parse().ok()).unwrap_or(1);
+    if generation <= highest { return Err(format!("boot generation {generation} is not newer than {highest} (stale or replayed)")); }
+    let (kernel, initrd) = (get("vmlinuz").ok_or("no vmlinuz")?, get("initrd").ok_or("no initrd")?);
+    let next = if slot == "a" { "b" } else { "a" };
+    mount_esp()?;
+    let result = (|| -> Result<(), String> {
+        let dir = format!("{ESP_MOUNT}/glimmer/{next}");
+        let _ = fs::create_dir_all(&dir);
+        for (name, data) in [("vmlinuz", &kernel), ("initrd", &initrd)] {
+            fs::write(format!("{dir}/{name}"), data).map_err(|e| e.to_string())?;
+        }
+        unsafe { sync(); }
+        for (name, data) in [("vmlinuz", &kernel), ("initrd", &initrd)] {
+            if fs::read(format!("{dir}/{name}")).map_err(|e| e.to_string())? != *data { return Err(format!("{name} did not read back intact")); }
+        }
+        fs::write("/data/boot-highest", generation.to_string()).map_err(|e| e.to_string())?;
+        grubenv_write(&[("slot_good", slot), ("trial_slot", next), ("trial_tries", "2"), ("trial_failed", "")])
+    })();
+    unmount_esp();
+    result.map(|_| next.to_string())
+}
+
+// ---- installer: only ever writes to the one disk named on the kernel command line ----
+
+fn sysfs(path: String) -> String { fs::read_to_string(path).unwrap_or_default().trim().to_string() }
+
+fn run(prog: &str, args: &[&str]) -> Result<(), String> {
+    let out = Command::new(prog).args(args).env_clear().env("PATH", "/usr/sbin:/usr/bin").stdin(Stdio::null()).output().map_err(|e| format!("{prog}: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    for line in text.lines().filter(|l| !l.trim().is_empty()).take(20) { log(&format!("  {prog}: {line}")); }
+    if out.status.success() { Ok(()) } else { Err(format!("{prog} failed ({})", out.status)) }
+}
+
+fn copy_tree(src: &Path, dst: &Path) -> io::Result<u64> {
+    let mut n = 0;
+    fs::create_dir_all(dst)?;
+    for e in fs::read_dir(src)?.flatten() {
+        let to = dst.join(e.file_name());
+        if e.file_type()?.is_dir() { n += copy_tree(&e.path(), &to)?; } else { n += fs::copy(e.path(), &to)?; }
+    }
+    Ok(n)
+}
+
+fn same_tree(src: &Path, dst: &Path) -> Result<(), String> {
+    for e in fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
+        let to = dst.join(e.file_name());
+        if e.file_type().map_err(|e| e.to_string())?.is_dir() { same_tree(&e.path(), &to)?; }
+        else if fs::read(e.path()).map_err(|e| e.to_string())? != fs::read(&to).map_err(|e| format!("{}: {e}", to.display()))? {
+            return Err(format!("{} differs after copy", to.display()));
+        }
+    }
+    Ok(())
+}
+
+fn install() {
+    let want_serial = cmdline_flag("glimmer.install.serial").unwrap_or_default();
+    let want_model = cmdline_flag("glimmer.install.model").unwrap_or_default();
+    log(&format!("INSTALLER: target must have serial {want_serial:?} and a model containing {want_model:?}; every other disk is left alone"));
+    sleep(Duration::from_secs(5)); // let NVMe controllers enumerate
+    let mut matches = Vec::new();
+    for e in fs::read_dir("/sys/block").into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if name.starts_with("loop") || name.starts_with("ram") { continue; }
+        let serial = sysfs(format!("/sys/block/{name}/device/serial"));
+        let model = sysfs(format!("/sys/block/{name}/device/model"));
+        let gb = sysfs(format!("/sys/block/{name}/size")).parse::<u64>().unwrap_or(0) * 512 / 1_000_000_000;
+        let hit = !want_serial.is_empty() && !want_model.is_empty() && serial == want_serial && model.contains(&want_model);
+        log(&format!("INSTALLER: disk {name}: model {model:?} serial {serial:?} {gb} GB -> {}", if hit { "TARGET" } else { "untouched" }));
+        if hit { matches.push(name); }
+    }
+    if matches.len() != 1 {
+        log(&format!("INSTALL_REFUSED: {} disks matched; need exactly one. Nothing was written.", matches.len()));
+        return;
+    }
+    let disk = format!("/dev/{}", matches[0]);
+    let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
+    if mounts.lines().any(|l| l.starts_with(&disk)) { log(&format!("INSTALL_REFUSED: {disk} is mounted")); return; }
+    let sep = if disk.ends_with(|c: char| c.is_ascii_digit()) { "p" } else { "" };
+    let (esp, data) = (format!("{disk}{sep}1"), format!("{disk}{sep}2"));
+    let steps = || -> Result<(), String> {
+        let layout = "label: gpt\nsize=1GiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=\"glimmer-esp\"\ntype=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=\"glimmer-data\"\n";
+        fs::write("/run/glimmer/layout.sfdisk", layout).map_err(|e| e.to_string())?;
+        let out = Command::new("/usr/sbin/sfdisk").args(["--wipe", "always", "--wipe-partitions", "always", &disk])
+            .stdin(fs::File::open("/run/glimmer/layout.sfdisk").map_err(|e| e.to_string())?).env_clear().output().map_err(|e| e.to_string())?;
+        for line in String::from_utf8_lossy(&out.stdout).lines().chain(String::from_utf8_lossy(&out.stderr).lines()).filter(|l| !l.trim().is_empty()).take(30) { log(&format!("  sfdisk: {line}")); }
+        if !out.status.success() { return Err("sfdisk failed".into()); }
+        let t = Instant::now();
+        while !(Path::new(&esp).exists() && Path::new(&data).exists()) && t.elapsed() < Duration::from_secs(20) { sleep(Duration::from_millis(250)); }
+        run("/usr/sbin/mkfs.vfat", &["-F", "32", "-n", "GLIMMER", &esp])?;
+        run("/usr/sbin/mkfs.ext4", &["-F", "-q", "-L", "glimmer-data", "-E", "lazy_itable_init=1,lazy_journal_init=1,nodiscard,root_owner=0:0", &data])?;
+        let _ = fs::create_dir_all("/run/target");
+        if !mount_fs(&esp, "/run/target", "vfat", 2 | 4 | 8, "codepage=437,utf8=1") { return Err(format!("mount {esp}: {}", io::Error::last_os_error())); }
+        let copied = copy_tree(Path::new("/payload/esp"), Path::new("/run/target")).map_err(|e| e.to_string());
+        unsafe { sync(); umount2(c("/run/target").as_ptr(), 0); }
+        log(&format!("INSTALLER: copied {} MB to {esp}", copied? >> 20));
+        if !mount_fs(&esp, "/run/target", "vfat", 1 | 2 | 4 | 8, "codepage=437,utf8=1") { return Err("remount for verify failed".into()); }
+        let same = same_tree(Path::new("/payload/esp"), Path::new("/run/target"));
+        unsafe { umount2(c("/run/target").as_ptr(), 0); }
+        same?;
+        log("INSTALLER: every file read back from disk matches the payload");
+        run("/usr/bin/efibootmgr", &["--create", "--disk", &disk, "--part", "1", "--label", "Glimmer", "--loader", "\\EFI\\glimmer\\shimx64.efi"])?;
+        Ok(())
+    };
+    match steps() {
+        Ok(()) => {
+            log(&format!("INSTALL_DONE: Glimmer installed on {disk}; firmware boot entry added first; rebooting in 15s"));
+            sleep(Duration::from_secs(15));
+            unsafe { sync(); reboot(0x01234567); }
+        }
+        Err(e) => log(&format!("INSTALL_FAILED: {e}")),
     }
 }
 
@@ -644,7 +888,7 @@ fn maint(args: &[String]) {
     let run = |cmd: &str| -> bool {
         match cmd.trim() {
             "status" => {
-                let entry = efivar("LoaderEntrySelected", EFI_LOADER_GUID).map(|v| utf16(&v)).unwrap_or("?".into());
+                let entry = format!("slot-{}", cmdline_flag("glimmer.slot").unwrap_or("?".into()));
                 let up = fs::read_to_string("/proc/uptime").unwrap_or_default();
                 let health = fs::read_to_string(STATUS).unwrap_or("health=pending\n".into());
                 let active = fs::read_to_string(format!("{UPDATES}/active")).unwrap_or("?".into());
@@ -655,7 +899,23 @@ fn maint(args: &[String]) {
                 for line in log.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev() { println!("update_log: {line}"); }
                 true
             }
-            "help" => { println!("Commands: status, stage-update (signed bundle on stdin), help, exit. No system shell."); true }
+            "help" => { println!("Commands: status, log, gpu, stage-update (signed app bundle on stdin), stage-boot (signed kernel bundle on stdin), help, exit. No system shell."); true }
+            "log" => { print!("{}", fs::read_to_string(BOOT_LOG).unwrap_or_default()); true }
+            "gpu" => {
+                match Command::new("/usr/bin/nvidia-smi").env_clear().status() {
+                    Ok(_) => {}
+                    Err(e) => println!("nvidia-smi: {e}"),
+                }
+                true
+            }
+            "stage-boot" => {
+                let mut raw = Vec::new();
+                let n = io::stdin().lock().take(1 << 30).read_to_end(&mut raw).unwrap_or(0);
+                let tmp = "/data/incoming/.boot.tmp";
+                let ok = fs::write(tmp, &raw).and_then(|_| fs::rename(tmp, "/data/incoming/boot.bundle")).is_ok();
+                println!("{}", if ok { format!("staged {n} bytes; the device verifies the signature, then trial-boots the new kernel with automatic fallback") } else { "could not stage the bundle".into() });
+                true
+            }
             "stage-update" => {
                 let mut raw = Vec::new();
                 let n = io::stdin().lock().take(50 << 20).read_to_end(&mut raw).unwrap_or(0);
