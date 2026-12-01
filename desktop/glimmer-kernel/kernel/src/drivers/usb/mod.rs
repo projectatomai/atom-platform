@@ -6,6 +6,7 @@
 //! and services interrupt endpoints and port changes.
 
 pub mod hid;
+pub mod hub;
 pub mod keymap;
 pub mod xhci;
 
@@ -23,6 +24,7 @@ use xhci::{Device, IntEp, Ring, XferEvt, Xhci};
 pub enum Role {
     Keyboard,
     Mouse,
+    Hub,
 }
 
 /// The controllers. A try-lock rather than `hal::Spin`: enumeration can take
@@ -62,6 +64,7 @@ fn role_name(d: &Device) -> String {
         .map(|e| match e.role {
             Role::Keyboard => "keyboard",
             Role::Mouse => "mouse",
+            Role::Hub => "hub",
         })
         .collect();
     v.dedup();
@@ -312,6 +315,7 @@ fn parse_config(cfg: &[u8]) -> Vec<EpSpec> {
                 cur = match (d[3], d[5], d[6], d[7]) {
                     (0, 3, 1, 1) => Some((d[2], Role::Keyboard)),
                     (0, 3, 1, 2) => Some((d[2], Role::Mouse)),
+                    (0, 9, _, _) => Some((d[2], Role::Hub)),
                     _ => None,
                 };
             }
@@ -424,17 +428,23 @@ fn setup_device(hc: &mut Xhci, slot: u8) -> Result<(), String> {
     }
     hc.control(slot, 0x00, 9, cfg_value as u16, 0, 0, &[]).map_err(|c| format!("SET_CONFIGURATION failed (code {})", c))?;
 
-    for s in &specs {
-        hid::setup(hc, slot, s.iface, s.role == Role::Keyboard);
-    }
-
     let d = hc.dev(slot).unwrap();
     log!(
         "usb: port {} slot {}: {:04x}:{:04x} class {:02x}/{:02x}/{:02x} {} \"{}\" -> {}",
         d.path, slot, d.vid, d.pid, d.class.0, d.class.1, d.class.2, speed_name(d.speed), d.name, role_name(d)
     );
+    let is_hub = specs.iter().any(|s| s.role == Role::Hub);
+    for s in &specs {
+        match s.role {
+            Role::Hub => hub::setup(hc, slot)?,
+            r => hid::setup(hc, slot, s.iface, r == Role::Keyboard),
+        }
+    }
     for k in 0..specs.len() {
         hc.queue_int(slot, k);
+    }
+    if is_hub {
+        hub::scan(hc, slot);
     }
     Ok(())
 }
@@ -458,6 +468,12 @@ fn on_transfer(hc: &mut Xhci, e: XferEvt) {
                 Role::Mouse => {
                     hid::mouse(data, &d.path);
                     false
+                }
+                Role::Hub => {
+                    let bitmap = data.to_vec();
+                    hc.queue_int(e.slot, k);
+                    hub::changed(hc, e.slot, &bitmap);
+                    return;
                 }
             };
             hc.queue_int(e.slot, k);
