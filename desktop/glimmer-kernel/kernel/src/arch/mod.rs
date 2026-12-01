@@ -167,9 +167,29 @@ unsafe fn load_tables(t: &'static mut CpuTables, fault_top: u64) -> *mut u64 {
     }
 }
 
+/// The boot CPU's PAT (the loader made entry 1 write-combining); every
+/// AP loads the same so `Cache::WriteCombining` means WC everywhere.
+static BOOT_PAT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+const IA32_PAT: u32 = 0x277;
+
+/// Drop every TLB entry on this CPU, global ones included.
+pub fn flush_tlb_all() {
+    unsafe {
+        let cr4: u64;
+        asm!("mov {}, cr4", out(reg) cr4);
+        if cr4 & (1 << 7) != 0 {
+            asm!("mov cr4, {}", in(reg) cr4 & !(1 << 7));
+            asm!("mov cr4, {}", in(reg) cr4);
+        } else {
+            set_cr3(cr3());
+        }
+    }
+}
+
 /// Boot CPU: static tables (runs before the heap exists).
 pub unsafe fn init_gdt() {
     unsafe {
+        BOOT_PAT.store(rdmsr(IA32_PAT), core::sync::atomic::Ordering::Relaxed);
         let rsp0 = load_tables(&mut *core::ptr::addr_of_mut!(BOOT_TABLES), addr_of!(FAULT_STACK) as u64 + 16384);
         user::init(user::boot_cpu(rsp0));
     }
@@ -179,6 +199,8 @@ pub unsafe fn init_gdt() {
 /// per-CPU block, then the SYSCALL/SSE setup.
 pub unsafe fn init_ap(index: u32, apic_id: u32) {
     unsafe {
+        wrmsr(IA32_PAT, BOOT_PAT.load(core::sync::atomic::Ordering::Relaxed));
+        flush_tlb_all();
         let fault = crate::kapi::mem::alloc_frames(4, 4096).expect("no memory for a fault stack");
         let t = alloc::boxed::Box::leak(alloc::boxed::Box::new(tables()));
         let rsp0 = load_tables(t, crate::kapi::mem::phys_to_virt(fault) + 4 * 4096);

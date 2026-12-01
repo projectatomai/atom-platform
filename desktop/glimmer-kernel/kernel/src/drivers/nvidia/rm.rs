@@ -1,11 +1,9 @@
 //! Starting NVIDIA's resource manager (`nv-kernel.o`) through nvidia-glue.
 //!
-//! Boot hook: `drivers::nvidia::probe` is what the boot sequence calls for
-//! every PCI function today, before the scheduler exists. Each call records
-//! the device for the host's config-space access; the first one queues
-//! `start` as deferred work, which the `worker` thread runs as soon as the
-//! scheduler is up (still during boot). RM init may sleep, so it belongs on
-//! a sleepable thread anyway.
+//! Boot hook: `drivers::nvidia::init(info, devices)`, called from
+//! `drivers::init` with the loader's hand-off and every PCI function. It
+//! records them for the host and queues `start` as deferred work on the
+//! `worker` thread (RM init may sleep, so it belongs on a sleepable thread).
 
 use super::host::{self, HOST};
 use crate::kapi::{time, work};
@@ -16,6 +14,10 @@ static QUEUED: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn saw_device(dev: &Device) {
     host::add_device(dev);
+}
+
+/// Start the RM once (from `drivers::nvidia::init`, after boot info is set).
+pub(super) fn start_later() {
     if !QUEUED.swap(true, SeqCst) {
         work::queue(start, 0);
     }

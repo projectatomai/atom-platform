@@ -214,8 +214,19 @@ impl Host for KernelHost {
         mem::map_mmio(phys, size.max(1), c) as *mut u8
     }
 
-    fn unmap_phys(&self, _virt: *mut u8, _size: u64) {
-        // Device mappings live in the direct map; kapi has no unmap yet.
+    fn unmap_phys(&self, virt: *mut u8, size: u64) {
+        let v = virt as u64;
+        if (PHYS_OFFSET..KERNEL_BASE).contains(&v) {
+            mem::unmap_mmio(v, size.max(1));
+        }
+    }
+
+    fn copy_from_user(&self, dst: *mut u8, src: u64, len: usize) -> bool {
+        crate::proc::read_current(src, unsafe { core::slice::from_raw_parts_mut(dst, len) })
+    }
+
+    fn copy_to_user(&self, dst: u64, src: *const u8, len: usize) -> bool {
+        crate::proc::write_current(dst, unsafe { core::slice::from_raw_parts(src, len) })
     }
 
     fn pci_present(&self, addr: PciAddr) -> bool {

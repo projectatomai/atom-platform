@@ -35,6 +35,8 @@ pub struct PerCpu {
     pub apic_id: u32,
     /// This CPU's TSS rsp0 slot.
     pub tss_rsp0: *mut u64,
+    /// Interrupt handlers running on this CPU (nesting depth).
+    pub irq_depth: u32,
 }
 
 pub const MAX_CPUS: usize = 256;
@@ -49,6 +51,7 @@ static mut BOOT_CPU: PerCpu = PerCpu {
     index: 0,
     apic_id: 0,
     tss_rsp0: core::ptr::null_mut(),
+    irq_depth: 0,
 };
 static CPUS: [AtomicPtr<PerCpu>; MAX_CPUS] = [const { AtomicPtr::new(core::ptr::null_mut()) }; MAX_CPUS];
 static NCPUS: AtomicUsize = AtomicUsize::new(0);
@@ -73,6 +76,7 @@ pub(super) fn new_cpu(index: u32, apic_id: u32, rsp0: *mut u64) -> &'static mut 
         index,
         apic_id,
         tss_rsp0: rsp0,
+        irq_depth: 0,
     }))
 }
 

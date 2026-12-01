@@ -26,10 +26,10 @@ fn status(lines: impl IntoIterator<Item = String>) {
 }
 
 /// Start every driver. Called once, with interrupts enabled.
-pub fn init(info: &BootInfo, devices: &[Device]) {
-    let _ = info;
+pub fn init(info: &'static BootInfo, devices: &[Device]) {
     status([smp::init(info.rsdp)]);
     smp::self_test();
+    status([nvidia::init(info, devices)]);
     status([update::init(info)]);
     status(usb::init(devices));
     status(storage::init(devices));

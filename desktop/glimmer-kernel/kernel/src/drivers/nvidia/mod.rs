@@ -69,6 +69,27 @@ fn pcie_link(d: &Device) -> (u8, u8) {
     }
 }
 
+/// Boot hook from `drivers::init`: give the host the loader's hand-off
+/// (ACPI RSDP, boot framebuffer) and every PCI function, then start the
+/// resource manager when it is linked in. Returns a status line.
+pub fn init(info: &'static boot_abi::BootInfo, devices: &[Device]) -> String {
+    let gpus = devices.iter().filter(|d| d.vendor == 0x10de && d.class == 0x03).count();
+    #[cfg(nvidia_core)]
+    {
+        host::set_boot_info(info);
+        for d in devices {
+            host::add_device(d);
+        }
+        rm::start_later();
+        format!("NVIDIA: {} GPU(s), resource manager starting", gpus)
+    }
+    #[cfg(not(nvidia_core))]
+    {
+        let _ = info;
+        format!("NVIDIA: {} GPU(s), resource manager not built in", gpus)
+    }
+}
+
 pub fn probe(dev: &Device) -> Option<Gpu> {
     #[cfg(nvidia_core)]
     rm::saw_device(dev);

@@ -272,6 +272,21 @@ fn finish(p: &Process, code: i32) {
 static EXITS: SpinLock<Vec<(u32, i32)>> = SpinLock::new(Vec::new());
 static EXITED: WaitQueue = WaitQueue::new();
 
+/// Read memory of the process the calling thread belongs to (drivers
+/// following user pointers). False if unmapped or not a user thread.
+pub fn read_current(addr: u64, buf: &mut [u8]) -> bool {
+    let Some(pid) = sched::with_user(|u| u.pid) else { return false };
+    let Some(p) = PROCS.lock().get(&pid).cloned() else { return false };
+    p.aspace.lock().read(addr, buf)
+}
+
+/// Write memory of the calling thread's process.
+pub fn write_current(addr: u64, buf: &[u8]) -> bool {
+    let Some(pid) = sched::with_user(|u| u.pid) else { return false };
+    let Some(p) = PROCS.lock().get(&pid).cloned() else { return false };
+    p.aspace.lock().write(addr, buf)
+}
+
 /// Block until process `pid` has exited; returns its exit code.
 pub fn wait(pid: u32) -> i32 {
     EXITED.wait_while(|| !EXITS.lock().iter().any(|e| e.0 == pid));
@@ -432,6 +447,11 @@ pub fn spawn(path: &str, argv: &[&str], sys: SystemInfo) -> Result<u32, &'static
 
     let pid = NEXT_PID.fetch_add(1, Ordering::Relaxed);
     let mut l = Linux::new(Core { pid }, Box::new(BootFs), sys, path);
+    // /dev/nvidia* go to the ported RM core when it is linked in.
+    #[cfg(nvidia_core)]
+    {
+        l.rm = Some(alloc::rc::Rc::new(core::cell::RefCell::new(linux_abi::nvglue::GlueRm::new())));
+    }
     for _ in 0..3 {
         l.fds.insert(Box::new(Console { pid, line: Vec::new() }), false).map_err(|_| "fd table")?;
     }

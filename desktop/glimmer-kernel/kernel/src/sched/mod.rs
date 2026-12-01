@@ -561,14 +561,17 @@ static FLUSH_BUSY: AtomicBool = AtomicBool::new(false);
 
 fn on_flush_ipi(_: usize) {
     let want = FLUSH_CR3.load(Ordering::Acquire);
-    if arch::cr3() & !0xfff == want {
+    if want == 0 {
+        arch::flush_tlb_all();
+    } else if arch::cr3() & !0xfff == want {
         unsafe { arch::set_cr3(arch::cr3()) };
     }
     FLUSH_ACKS.fetch_add(1, Ordering::AcqRel);
 }
 
 /// After changing the page tables rooted at `cr3` (already flushed on this
-/// CPU), make every other CPU drop stale entries for it. Call with no
+/// CPU), make every other CPU drop stale entries for it. `cr3 == 0` means
+/// kernel mappings: every CPU flushes everything. Call with no
 /// spin lock held; returns once all have flushed.
 pub fn tlb_shootdown(cr3: u64) {
     let v = FLUSH_VEC.load(Ordering::Relaxed);

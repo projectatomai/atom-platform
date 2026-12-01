@@ -3,6 +3,7 @@
 //! All physical memory is reachable at `PHYS_OFFSET + phys` (the direct
 //! map). Kernel code never uses physical addresses as pointers.
 
+use alloc::collections::BTreeMap;
 use crate::arch;
 use crate::kapi::sync::SpinLock;
 use boot_abi::{BootInfo, MemKind, PHYS_OFFSET};
@@ -123,6 +124,30 @@ pub fn alloc_frames(pages: u64, align: u64) -> Option<u64> {
     Frames::take(free, n, pages, align.max(PAGE))
 }
 
+/// Like `alloc_frames`, but the whole block lies below `limit` (for
+/// devices that can only address part of memory, e.g. 32-bit DMA).
+pub fn alloc_frames_below(pages: u64, align: u64, limit: u64) -> Option<u64> {
+    let align = align.max(PAGE);
+    let mut f = FRAMES.lock();
+    for i in 0..f.n {
+        let r = f.free[i];
+        let r_end = r.base + r.pages * PAGE;
+        let start = (r.base + align - 1) & !(align - 1);
+        let end = start + pages * PAGE;
+        if end > limit || end > r_end {
+            continue;
+        }
+        // Remove the range, then give back what lies either side.
+        let last = f.n - 1;
+        f.free[i] = f.free[last];
+        f.n -= 1;
+        f.add(r.base, (start - r.base) / PAGE);
+        f.add(end, (r_end - end) / PAGE);
+        return Some(start);
+    }
+    None
+}
+
 pub fn free_frames(phys: u64, pages: u64) {
     FRAMES.lock().add(phys, pages);
 }
@@ -174,7 +199,8 @@ const PCD: u64 = 1 << 4;
 const PS: u64 = 1 << 7;
 const ADDR: u64 = 0x000f_ffff_ffff_f000;
 
-static MAP_LOCK: SpinLock<()> = SpinLock::new(());
+/// map_mmio users per 2 MiB page (phys >> 21 -> count).
+static MAP_LOCK: SpinLock<BTreeMap<u64, u32>> = SpinLock::new(BTreeMap::new());
 
 fn next_table(t: u64, i: u64) -> u64 {
     let e = (phys_to_virt(t) + i * 8) as *mut u64;
@@ -197,11 +223,12 @@ pub fn map_mmio(phys: u64, len: u64, cache: Cache) -> u64 {
         Cache::WriteCombining => PWT,
         Cache::Uncached => PWT | PCD,
     };
-    let _g = MAP_LOCK.lock();
+    let mut refs = MAP_LOCK.lock();
     let pml4 = arch::cr3() & ADDR;
     let mut a = phys & !0x1f_ffff;
     let end = (phys + len + 0x1f_ffff) & !0x1f_ffff;
     while a < end {
+        *refs.entry(a >> 21).or_insert(0) += 1;
         let v = phys_to_virt(a);
         let pdpt = next_table(pml4, v >> 39 & 511);
         let pd = next_table(pdpt, v >> 30 & 511);
@@ -212,6 +239,49 @@ pub fn map_mmio(phys: u64, len: u64, cache: Cache) -> u64 {
         a += 0x20_0000;
     }
     phys_to_virt(phys)
+}
+
+/// Undo one `map_mmio(phys, len, _)`. A 2 MiB page whose last user is gone
+/// goes back to what the loader left: uncached below 4 GiB, unmapped above.
+/// Other CPUs are flushed before this returns. Call with no spin lock held.
+pub fn unmap_mmio(virt: u64, len: u64) {
+    let phys = virt - PHYS_OFFSET;
+    let mut changed = false;
+    {
+        let mut refs = MAP_LOCK.lock();
+        let pml4 = arch::cr3() & ADDR;
+        let mut a = phys & !0x1f_ffff;
+        let end = (phys + len.max(1) + 0x1f_ffff) & !0x1f_ffff;
+        while a < end {
+            let k = a >> 21;
+            let last = match refs.get_mut(&k) {
+                Some(c) if *c > 1 => {
+                    *c -= 1;
+                    false
+                }
+                Some(_) => {
+                    refs.remove(&k);
+                    true
+                }
+                None => false, // never mapped through map_mmio: leave it
+            };
+            if last {
+                let v = phys_to_virt(a);
+                let pdpt = next_table(pml4, v >> 39 & 511);
+                let pd = next_table(pdpt, v >> 30 & 511);
+                let new = if a < 0x1_0000_0000 { a | P | W | PS | PWT | PCD } else { 0 };
+                unsafe {
+                    *((phys_to_virt(pd) + (v >> 21 & 511) * 8) as *mut u64) = new;
+                    core::arch::asm!("invlpg [{}]", in(reg) v);
+                }
+                changed = true;
+            }
+            a += 0x20_0000;
+        }
+    }
+    if changed {
+        crate::sched::tlb_shootdown(0);
+    }
 }
 
 static KERNEL_PML4: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
