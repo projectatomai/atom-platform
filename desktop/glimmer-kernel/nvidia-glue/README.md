@@ -31,7 +31,7 @@ Pinned release: **620.70.06** ([`NVIDIA_VERSION`](NVIDIA_VERSION)). It must matc
 | Cores build from source at 620.70.06 | done: 438 RM imports, 74 NVKMS imports |
 | Glue links against both cores | done: every import resolved |
 | RM core starts (`rm_init_rm`) on the glue | done, in the hosted test (20 ms) |
-| GPU probe and `rm_init_adapter` (GSP boot) | next |
+| GPU probe and start path (`nv_state_t`, BARs, MSI, sysmem, DMA, firmware, `rm_init_adapter`) | written, needs the real GPU |
 | NVKMS modeset | after GSP |
 
 ## Build and test
@@ -50,3 +50,5 @@ On Brad's Mac use `NV_WORK=/Volumes/Expand/glimmer-nvidia` (the objects are abou
 ## Firmware
 
 The RM loads the GSP firmware through `Host::firmware("nvidia/620.70.06/gsp_ga10x.bin")` (Ada and Ampere). The loader puts `\glimmer\modules\nvidia\620.70.06\gsp_ga10x.bin` from the ESP into memory before leaving UEFI.
+
+`tools/fetch-firmware.sh` downloads the matching firmware (18 MB `gsp_ga10x.bin`, checksum-pinned) from Ubuntu's archive package `nvidia-firmware-620-server` into `$NV_WORK/modules/`, ready to copy to the ESP (`MODULES_DIR=$NV_WORK/modules tools/run-vm.sh`).
