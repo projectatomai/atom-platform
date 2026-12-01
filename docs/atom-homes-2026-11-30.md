@@ -1,6 +1,6 @@
 # ATOM Homes
 
-Revision: 2026-11-30. Owner decision. Concept in development; no homes, services or orders today.
+Revision: 2026-12-01. Owner decisions. Concept in development; no homes, services or orders today.
 
 ## The company
 
@@ -21,6 +21,17 @@ ATOM Homes sells its own houses directly, priced and paid in Bitcoin.
 - **Bitcoin only:** the purchase price, down payment and mortgage payments are all in Bitcoin.
 - **Our own mortgage:** ATOM Homes finances the houses it sells. Buyers can get a mortgage from us instead of a bank, with payments made in Bitcoin.
 - Mortgage terms (down payment, rate, length, what happens if the Bitcoin price moves, and default and foreclosure rules) are to be decided and must be shown clearly before anyone signs.
+
+### Legal review before the mortgage is offered
+
+Mortgage lending is heavily regulated, so nothing about our mortgage goes on a public page, in an ad or in a sales conversation until a lawyer has reviewed it. In the US:
+
+- **Licensing.** A mortgage lender needs a license in each state where it lends, and its loan originators need individual licenses under the SAFE Act, both through NMLS.
+- **No seller-financing shortcut.** Federal rules let some sellers finance a few homes a year without being treated as loan originators, but that exclusion doesn't cover a seller who built the house. We build our houses, so we plan as a fully regulated lender.
+- **Federal rules.** Truth in Lending (Regulation Z), including ability-to-repay and the TILA-RESPA integrated disclosures; RESPA (Regulation X), including servicing rules; Equal Credit Opportunity (Regulation B) and fair lending; HMDA reporting; and anti-money-laundering programs.
+- **State rules.** Usury limits, foreclosure procedure and high-cost loan rules.
+- **Bitcoin.** A loan stated and paid in Bitcoin has no settled model under these disclosure rules and needs its own legal review. The fallback is a loan stated in dollars with Bitcoin accepted as payment.
+- **Tax and closing.** Bitcoin we receive is income at its dollar value that day, and spending Bitcoin is usually a taxable sale for the buyer. Title, escrow and county recording work in dollars, so each sale needs a dollar value fixed at a set time and a title and escrow partner that can close it.
 
 ## Add-ons when you buy a house
 

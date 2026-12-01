@@ -49,7 +49,8 @@ Every worker, before their first job and on a schedule after:
 
 ## To decide and validate
 
-- Employees versus independent contractors, by trade and by state.
+- Employees versus independent contractors, by trade and by state. Because ATOM Services controls and operates the work (sets standards, books jobs, takes payment), its workers are likely employees under federal and many state tests; plan for employees unless a lawyer confirms otherwise.
+- Background checks run under the FCRA and state rules, and home-improvement consumer rules (written estimates, cancellation rights for contracts signed at home) in each state.
 - Contractor licensing for the company itself in each state, and which trades need a licensed company versus a licensed worker.
 - Insurance and bonding for the company.
 - Nationwide rollout order, following where ATOM homes and house plans are built.
