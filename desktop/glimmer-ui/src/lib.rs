@@ -25,4 +25,5 @@ pub mod ui;
 pub mod wm;
 
 pub use app::{boot, Clock, Machine};
+pub use app::bootlog::LogSource;
 pub use app::state::{Local, Zone};

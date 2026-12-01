@@ -1,7 +1,7 @@
 //! Glimmer's interface on our kernel.
 //!
 //! The interface itself (compositor, windows, text, the Glimmer app and
-//! passwordless sign-in) is the `glimmer-ui` crate in `desktop/glimmer-ui`.
+//! the boot log view) is the `glimmer-ui` crate in `desktop/glimmer-ui`.
 //! This module connects it to the machine: the framebuffer, the real-time
 //! clock, and input. `draw` paints the first frame; then a kernel thread
 //! runs the interface at up to 100 frames a second, copying only what changed.
@@ -53,6 +53,7 @@ pub fn draw(fb: &mut Fb, f: &Facts) {
         // No device key exists yet: it is made at install time (TPM-sealed where present).
         device_key: String::new(),
         kernel: alloc::format!("Glimmer kernel {}, no Linux underneath", env!("CARGO_PKG_VERSION")),
+        log: Some(glimmer_ui::LogSource { read: read_log, status: driver_status }),
     };
     let clock = rtc::read();
     let local = glimmer_ui::Zone::NewYork.local(clock);
@@ -66,6 +67,29 @@ pub fn draw(fb: &mut Fb, f: &Facts) {
     crate::log!("ui: input {}", input.describe());
     let run = Box::new(Running { desk, fb: fb.twin(), input, usb: usb::Usb::default() });
     crate::sched::spawn("glimmer-ui", run_loop, Box::into_raw(run) as usize);
+}
+
+/// Bytes of the newest log text the boot log view reads (twice a second while open).
+const LOG_TAIL: usize = 256 << 10;
+
+/// The newest part of the boot log, for Settings > Boot log and F2. Copied
+/// out under the log lock into a buffer allocated beforehand, so nothing
+/// allocates or logs while the lock is held.
+fn read_log(f: &mut dyn FnMut(&[u8])) {
+    let mut buf = alloc::vec![0u8; LOG_TAIL];
+    let n = {
+        let _g = crate::kapi::serial::LOG_LOCK.lock();
+        crate::kapi::console::with_all(|all| {
+            let tail = &all[all.len().saturating_sub(LOG_TAIL)..];
+            buf[..tail.len()].copy_from_slice(tail);
+            tail.len()
+        })
+    };
+    f(&buf[..n]);
+}
+
+fn driver_status() -> Vec<String> {
+    crate::drivers::STATUS.lock().clone()
 }
 
 fn run_loop(arg: usize) {

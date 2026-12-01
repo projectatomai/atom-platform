@@ -25,6 +25,7 @@ face!(SERIF_26_SEMI, "serif-26-semi.gf");
 face!(SERIF_28_ITALIC, "serif-30-italic.gf");
 face!(SERIF_36_SEMI, "serif-36-semi.gf");
 face!(SERIF_48, "serif-48-medium.gf");
+face!(MONO_16, "mono-16.gf");
 face!(DISPLAY_96, "display-96.gf");
 
 pub struct Glyph<'a> {

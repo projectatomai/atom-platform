@@ -16,6 +16,26 @@ fn save(d: &glimmer_ui::wm::Desktop, path: &str) {
     f.write_all(&buf).unwrap();
 }
 
+fn sample_log(f: &mut dyn FnMut(&[u8])) {
+    let mut s = String::new();
+    for i in 0..120u32 {
+        let t = 40 + i * 9;
+        match i % 6 {
+            0 => s += &format!("[{:>7}] nvidia: 10de:2684 NVIDIA GeForce RTX 4090 BAR0 0xfb000000 (step {})\n", t, i),
+            1 => s += &format!("[{:>7}] NVRM: RmInitAdapter: GSP firmware load, attempt {}; this line is long on purpose so it wraps onto a second row of the view to show how wrapped lines read\n", t, i),
+            2 => s += &format!("[{:>7}] usb: xhci 0c:00.3 port {} connected\n", t, i % 8),
+            3 => s += &format!("[{:>7}] storage: nvme0 namespace 1, 1907729 MiB\n", t),
+            4 => s += &format!("[{:>7}] sched: {} threads\n", t, i / 6 + 3),
+            _ => s += &format!("[{:>7}] ui: frame {}\n", t, i),
+        }
+    }
+    f(s.as_bytes());
+}
+
+fn sample_status() -> Vec<String> {
+    vec!["NVIDIA: 1 GPU(s), resource manager failed: GSP did not answer (timed out)".into(), "USB: 2 controllers".into()]
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let out = args.get(1).cloned().unwrap_or_else(|| "shots".into());
@@ -38,6 +58,7 @@ fn main() {
         ],
         device_key: "3F9A 21C7 8B04 D55E".into(),
         kernel: "Glimmer kernel 0.1, no Linux underneath".into(),
+        log: Some(glimmer_ui::LogSource { read: sample_log, status: sample_status }),
     };
     let clock = Clock::from_utc(2026, 12, 1, 22, 21, 0);
     let mut d = boot(w, h, machine, clock);
@@ -89,6 +110,12 @@ fn main() {
     click(&mut d, 150, h - 55);
     shot(&mut d, "settings");
     d.handle(Event::Key { key: Key::End, mods });
+    // Boot log: F2, then only NVIDIA lines.
+    d.handle(Event::Key { key: Key::F(2), mods });
+    shot(&mut d, "boot-log");
+    d.handle(Event::Key { key: Key::Char('n'), mods });
+    shot(&mut d, "boot-log-nvidia");
+    d.handle(Event::Key { key: Key::F(2), mods });
     let _ = std::fs::write(format!("{}/done", out), "");
     let _ = (&mut d, click);
 }

@@ -180,6 +180,8 @@ pub struct Machine {
     /// Public fingerprint of this device's own key (never a secret).
     pub device_key: String,
     pub kernel: String,
+    /// The machine's own log, for Settings > Boot log (and F2).
+    pub log: Option<super::bootlog::LogSource>,
 }
 
 #[derive(Clone)]

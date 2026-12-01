@@ -501,6 +501,8 @@ fn settings(ui: &mut Ui<Act>, sh: &Shell, view: Rect, top: i32) -> i32 {
     icons::draw(ui.cv, "laptop", 24, x + 26, y + 38, th.t_purple);
     font::SANS_20.draw(ui.cv, x + 66, y + 58, &st.machine.kernel, th.ink);
     ui.pill(x + w - 280, y + 27, None, "About this machine", Style::Standard, Act::AboutMachine);
+    let bw = Ui::<Act>::pill_width(&font::SANS_17_SEMI, None, "Boot log");
+    ui.pill(x + w - 280 - 12 - bw, y + 27, None, "Boot log", Style::Soft, Act::BootLog);
     y + 100
 }
 

@@ -1,6 +1,7 @@
 //! The Glimmer app: the same places as the Mac and iPhone app (sidebar,
 //! Today, Community, Coach, Plan and the rest), drawn natively.
 
+pub mod bootlog;
 mod pages;
 mod sheets;
 pub mod state;
@@ -120,6 +121,8 @@ pub enum Act {
     AboutMachine,
     Habit(usize, usize),
     Suggest(u8),
+    BootLog,
+    LogFilter,
     Nothing,
 }
 
@@ -141,6 +144,9 @@ pub struct Shell {
     sidebar: bool,
     look: Look,
     hover_act: Option<Act>,
+    log: Option<bootlog::LogView>,
+    log_auto_done: bool,
+    status_ms: u32,
 }
 
 pub const SIDEBAR_W: i32 = 320;
@@ -166,6 +172,9 @@ impl Shell {
             sidebar: true,
             look: Look::Glimmer,
             hover_act: None,
+            log: None,
+            log_auto_done: false,
+            status_ms: 0,
         }
     }
 
@@ -315,8 +324,49 @@ impl Shell {
                 self.coach_in = String::from(pages::SUGGESTIONS[n as usize]);
                 self.send_coach();
             }
+            Act::BootLog => self.toggle_log(false),
+            Act::LogFilter => {
+                let src = self.log_source();
+                if let Some(v) = self.log.as_mut() {
+                    let on = !v.nvidia_only;
+                    v.set_filter(on, src);
+                }
+            }
             Act::Nothing => {}
         }
+    }
+
+    fn log_source(&self) -> Option<bootlog::LogSource> {
+        self.st.borrow().machine.log
+    }
+
+    fn toggle_log(&mut self, nvidia_only: bool) {
+        self.log = match self.log {
+            Some(_) => None,
+            None => Some(bootlog::LogView::new(nvidia_only, self.log_source())),
+        };
+        self.mouse = (-1, -1);
+    }
+
+    /// Keys while the boot log is open.
+    fn log_key(&mut self, key: Key) -> bool {
+        let src = self.log_source();
+        let Some(v) = self.log.as_mut() else { return false };
+        match key {
+            Key::F(2) | Key::Escape => self.log = None,
+            Key::Char('n') | Key::Char('N') => {
+                let on = !v.nvidia_only;
+                v.set_filter(on, src);
+            }
+            Key::Up => v.scroll(1),
+            Key::Down => v.scroll(-1),
+            Key::PageUp => v.scroll(20),
+            Key::PageDown => v.scroll(-20),
+            Key::Home => v.scroll(i32::MAX / 2),
+            Key::End => v.back = 0,
+            _ => return false,
+        }
+        true
     }
 
     fn set_page(&mut self, p: Page) {
@@ -441,6 +491,15 @@ impl App for Shell {
             }
         }
         self.hits = hits;
+        if let Some(v) = self.log.as_mut() {
+            // The boot log covers everything; nothing underneath takes clicks.
+            self.hits.clear();
+            let mut hits = core::mem::take(&mut self.hits);
+            let full = Rect::new(0, 0, cv.w, cv.h);
+            let mut ui = Ui { cv, th, mouse: self.mouse, hits: &mut hits };
+            v.draw(&mut ui, full);
+            self.hits = hits;
+        }
         self.hover_act = ui::find(&self.hits, self.mouse.0, self.mouse.1);
     }
 
@@ -462,7 +521,15 @@ impl App for Shell {
                 true
             }
             WinEvent::Scroll { dy, .. } => {
-                self.scroll_by(dy * 60);
+                match self.log.as_mut() {
+                    Some(v) => v.scroll(-dy * 3),
+                    None => self.scroll_by(dy * 60),
+                }
+                true
+            }
+            WinEvent::Key { key, .. } if self.log.is_some() => self.log_key(key),
+            WinEvent::Key { key: Key::F(2), .. } => {
+                self.toggle_log(false);
                 true
             }
             WinEvent::Key { key, mods } => self.type_key(key, mods, cx),
@@ -479,6 +546,22 @@ impl App for Shell {
                 self.clock_ms += ms;
                 if self.st.borrow_mut().clock.advance_ms(&mut self.clock_ms) {
                     redraw = true;
+                }
+                let src = self.log_source();
+                if let Some(v) = self.log.as_mut() {
+                    redraw |= v.tick(ms, src);
+                }
+                // Open the boot log by itself once if NVIDIA bring-up fails.
+                self.status_ms += ms;
+                if !self.log_auto_done && self.status_ms >= 1000 {
+                    self.status_ms = 0;
+                    if let Some(src) = src {
+                        if bootlog::nvidia_failed(&(src.status)()) {
+                            self.log_auto_done = true;
+                            self.log = Some(bootlog::LogView::new(true, Some(src)));
+                            redraw = true;
+                        }
+                    }
                 }
                 redraw
             }

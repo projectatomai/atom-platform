@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the alpha atlases glimmer-ui embeds: text faces and icons.
 
-Fonts: Inter (SIL OFL 1.1) and Source Serif 4 (SIL OFL 1.1).
+Fonts: Inter, Source Serif 4 and JetBrains Mono (all SIL OFL 1.1).
 Icons: Lucide (ISC license), rasterized with cairosvg.
 
 Font file (little endian): b"GF01", u16 line, u16 ascent, u16 count,
@@ -19,6 +19,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 OUT, SERIF, ICONS = sys.argv[1], sys.argv[2], sys.argv[3]
 INTER = "/usr/share/fonts/opentype/inter/"
+MONO = "/usr/share/fonts/truetype/jetbrains-mono/"
 CHARS = sorted([c for c in range(32, 127)] + [ord(c) for c in "’‘“”·•…é–×°"])
 
 FACES = [
@@ -36,6 +37,7 @@ FACES = [
     ("serif-30-italic", SERIF + "/serif-400-italic.ttf", 28),
     ("serif-36-semi", SERIF + "/serif-600-normal.ttf", 36),
     ("serif-48-medium", SERIF + "/serif-500-normal.ttf", 48),
+    ("mono-16", MONO + "JetBrainsMono-Regular.ttf", 16),
     ("display-96", INTER + "InterDisplay-SemiBold.otf", 96),
 ]
 

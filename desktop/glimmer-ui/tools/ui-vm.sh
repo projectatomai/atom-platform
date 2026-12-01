@@ -73,6 +73,9 @@ key("esc"); key("5"); shot("plan")
 move(270, -177)  # to the + button in the toolbar
 click(); shot("log-moment")
 typ("Walked to the library"); key("ret"); shot("after-log")
+key("f2"); shot("boot-log", 1.5)
+key("n"); shot("boot-log-nvidia", 1.5)
+key("f2"); shot("log-closed", 1)
 mon("quit")
 PY
 wait $qpid 2>/dev/null || true
