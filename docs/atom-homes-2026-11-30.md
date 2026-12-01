@@ -22,10 +22,10 @@ ATOM Homes sells its own houses directly, priced and paid in Bitcoin.
 
 Buyers can add services at purchase, and keep or drop them later:
 
-- **Cleaning:** scheduled home cleaning by ATOM Homes cleaners.
-- **Maintenance:** ATOM Homes maintenance people for routine upkeep and repairs, including HVAC filters and servicing, plumbing, electrical, solar and appliances. They work from the house's own documentation, since we built it.
+- **Cleaning:** scheduled home cleaning.
+- **Maintenance:** maintenance people for routine upkeep and repairs, including HVAC filters and servicing, plumbing, electrical, solar and appliances. They work from the house's own documentation, since we built it.
 
-Both are optional. Buying a house never requires a service plan.
+Both are optional. Buying a house never requires a service plan. Both are delivered by ATOM Services, our separate company for vetted tradespeople and cleaners (see atom-services-2026-11-30.md).
 
 ## To validate before any offer
 
