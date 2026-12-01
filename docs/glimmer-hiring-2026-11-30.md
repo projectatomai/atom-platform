@@ -14,6 +14,13 @@ We take cover letters only. No resumes and no application forms. We read every c
 - The order, the requirements and the interview are the same for everyone.
 - Jobs are posted only on our own websites (the Pay and pricing page on each site). They aren't shared on job boards or anywhere else.
 
+## Jobs page and form: agent friendly, bot filtered
+
+- Crawlable and easy to use: jobs and the hiring process are plain, semantic HTML pages, listed in each site's sitemap and llms.txt, allowed in robots.txt, with JobPosting structured data. People and their AI agents can read them and follow them without special tools.
+- No MCP servers on the websites for this.
+- Bot filtering uses Cloudflare only: Cloudflare's bot protection on the sites, and Cloudflare Turnstile on the letter form. Verified search and AI crawlers can read the pages; spam bots can't submit the form.
+- Nothing else gets in the way: no extra CAPTCHAs, account sign-ups or questions.
+
 ## Mistakes: we correct, we don't count strikes
 
 There are no strikes and no set number of mistakes before someone has to leave. When something goes wrong, we work with the person to correct the behavior.
