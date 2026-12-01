@@ -10,7 +10,7 @@ The Linux-based Glimmer in [`../linux-lab`](../linux-lab) stays installed on Goj
 |---|---|---|
 | `boot-abi/` | `BootInfo`: the loader → kernel hand-off (versioned) | Kernel core (lead) |
 | `loader/` | Signed UEFI loader (`BOOTX64.EFI`) that carries the kernel ELF inside it | Kernel core (lead) |
-| `kernel/src/main.rs`, `arch/`, `kapi/`, `acpi.rs`, `pci.rs` | Boot sequence, CPU, memory, interrupts, time, PCI | Kernel core (lead) |
+| `kernel/src/main.rs`, `arch/`, `kapi/`, `sched/`, `proc/`, `acpi.rs`, `pci.rs` | Boot sequence, CPU, memory, interrupts, time, PCI, threads, processes, system-call entry | Kernel core (lead) |
 | `kernel/src/drivers/<name>/` | NVMe, filesystem, xHCI/USB HID, Ethernet, TCP/IP, A/B updates, SMP bring-up | Hardware drivers |
 | `kernel/src/drivers/nvidia/` | NVIDIA open driver port (`os_*`/`nv_*` layer, RM core link, GSP) | NVIDIA port |
 | `kernel/src/ui/`, `../glimmer-ui/` (crate) | Glimmer interface: compositor, windows, text, input, the Glimmer app, passwordless sign-in. Framebuffer now, GPU later | Native interface |
@@ -40,11 +40,12 @@ tools/run-vm.sh OUT unsigned-secure  # must be refused by the firmware
 | NVIDIA | For any NVIDIA display device: map BAR0, read chip (`PMC_BOOT_42`), VRAM and PCIe link. Not yet run on real hardware. |
 | Firmware files | The loader reads `\glimmer\modules\**` from the boot partition; the kernel finds them by name (`kapi::modules::get`). |
 | Threads | Preemptive scheduler: a thread that never yields is preempted; sleep, wait queue wake-up, deferred work and timers (with cancel) all pass the boot self-test. |
+| Linux programs | An unmodified, statically linked glibc program (`tools/hello.c`: printf, malloc, a pthread, floating point) runs in ring 3 and exits 0. Own page tables per process, SYSCALL entry, SSE state per thread, futexes, clone, user faults end the process. |
 | Firmware runtime | Runtime services moved to the direct map (`SetVirtualAddressMap`); the kernel read `SecureBoot=1` back through them. |
 | Interface | The Glimmer screen with anti-aliased Inter text. |
 | Secure Boot | Signed: boots with Secure Boot enforcing (`SecureBoot=1`). Unsigned: the firmware refuses it (`Access Denied`). |
 
-Not yet: keyboard/mouse, storage, network, other CPUs, user processes and system calls. x2APIC mode has not been exercised (the VM CPU has no x2APIC).
+Not yet: other CPUs, signals, fork/exec, dynamically linked programs (needs the CUDA thread's next step), writable files. x2APIC mode has not been exercised (the VM CPU has no x2APIC).
 
 ## Kernel API for drivers (`kernel/src/kapi`)
 
