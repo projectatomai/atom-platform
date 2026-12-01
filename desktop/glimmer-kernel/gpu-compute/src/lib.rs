@@ -20,6 +20,9 @@
 
 extern crate alloc;
 
+pub mod backend;
+#[cfg(feature = "linux")]
+pub mod backend_linux;
 pub mod error;
 pub mod rm;
 
