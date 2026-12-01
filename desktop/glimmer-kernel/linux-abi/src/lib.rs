@@ -22,6 +22,8 @@ pub mod nvdev;
 pub mod nvglue;
 pub mod sysno;
 pub mod uvm;
+#[cfg(feature = "nvidia")]
+pub mod uvm_rm;
 pub mod syscall;
 pub mod vfs;
 
