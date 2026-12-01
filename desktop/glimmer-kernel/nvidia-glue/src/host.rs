@@ -64,6 +64,18 @@ pub trait Host: Sync {
     fn map_phys(&self, phys: u64, size: u64, cache: Cache) -> *mut u8;
     fn unmap_phys(&self, virt: *mut u8, size: u64);
 
+    /// Copy `len` bytes from the calling process's address `src` (RM escape
+    /// parameters point into the process). Default: same address space.
+    fn copy_from_user(&self, dst: *mut u8, src: u64, len: usize) -> bool {
+        unsafe { core::ptr::copy(src as *const u8, dst, len) };
+        true
+    }
+    /// Copy `len` bytes to the calling process's address `dst`.
+    fn copy_to_user(&self, dst: u64, src: *const u8, len: usize) -> bool {
+        unsafe { core::ptr::copy(src, dst as *mut u8, len) };
+        true
+    }
+
     // ---- PCI and port I/O ----
     fn pci_present(&self, addr: PciAddr) -> bool;
     fn pci_read(&self, addr: PciAddr, offset: u16, width: u8) -> u32;

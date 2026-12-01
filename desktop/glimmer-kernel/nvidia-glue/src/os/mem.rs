@@ -85,15 +85,14 @@ pub unsafe extern "C" fn os_mem_cmp(a: *const NvU8, b: *const NvU8, len: NvU32) 
     0
 }
 
-/// Kernel and user memory share one address space for now (no user mode
-/// yet), so "user" copies are plain copies.
+/// "User" pointers come from the process that made the RM call (CUDA's
+/// escape parameters); the host copies from that process.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn os_memcpy_from_user(dst: *mut c_void, src: *const c_void, len: NvU32) -> NV_STATUS {
     if src.is_null() && len != 0 {
         return NV_ERR_INVALID_ADDRESS;
     }
-    unsafe { core::ptr::copy(src as *const u8, dst as *mut u8, len as usize) };
-    NV_OK
+    if crate::host::host().copy_from_user(dst as *mut u8, src as u64, len as usize) { NV_OK } else { NV_ERR_INVALID_ADDRESS }
 }
 
 #[unsafe(no_mangle)]
@@ -101,8 +100,7 @@ pub unsafe extern "C" fn os_memcpy_to_user(dst: *mut c_void, src: *const c_void,
     if dst.is_null() && len != 0 {
         return NV_ERR_INVALID_ADDRESS;
     }
-    unsafe { core::ptr::copy(src as *const u8, dst as *mut u8, len as usize) };
-    NV_OK
+    if crate::host::host().copy_to_user(dst as u64, src as *const u8, len as usize) { NV_OK } else { NV_ERR_INVALID_ADDRESS }
 }
 
 pub unsafe fn c_strlen(s: *const c_char) -> usize {
