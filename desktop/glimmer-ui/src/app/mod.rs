@@ -4,7 +4,6 @@
 mod pages;
 mod sheets;
 pub mod state;
-mod welcome;
 
 use crate::canvas::{Canvas, Rect};
 use crate::font;
@@ -121,7 +120,6 @@ pub enum Act {
     AboutMachine,
     Habit(usize, usize),
     Suggest(u8),
-    Lock,
     Nothing,
 }
 
@@ -219,8 +217,8 @@ impl Shell {
             ui.cv.rrect(r, 16, th.sidebar_sel);
         }
         let (name, sub) = match &st.glimmer_id {
-            Some(n) => (n.clone(), String::from("Glimmer ID · passkey")),
-            None => (String::from("This device"), String::from("Signed in with its own key")),
+            Some(n) => (n.clone(), String::from("Syncing with Glimmer ID")),
+            None => (String::from("This device"), String::from("Ready, no sign-in needed")),
         };
         if st.glimmer_id.is_some() {
             ui.avatar(28, h - 77, 44, name.chars().next().unwrap_or('G'), th.t_blue);
@@ -316,11 +314,6 @@ impl Shell {
             Act::Suggest(n) => {
                 self.coach_in = String::from(pages::SUGGESTIONS[n as usize]);
                 self.send_coach();
-            }
-            Act::Lock => {
-                self.st.borrow_mut().unlocked = false;
-                let (w, h) = (cx.screen.w, cx.screen.h);
-                cx.open(WindowSpec::fullscreen(w, h), Box::new(welcome::Welcome::new(self.st.clone())));
             }
             Act::Nothing => {}
         }
@@ -499,12 +492,12 @@ impl App for Shell {
     }
 }
 
-/// Start Glimmer on a `w` x `h` screen: the Glimmer app full screen, with the
-/// welcome screen on top until this device's key unlocks it.
+/// Start Glimmer on a `w` x `h` screen: straight into the Glimmer app. There
+/// is no login; the device's own key works silently, and a Glimmer ID passkey
+/// is optional, only for syncing.
 pub fn boot(w: i32, h: i32, machine: Machine, clock: Clock) -> Desktop {
     let st: Shared = Rc::new(RefCell::new(State::new(clock, machine)));
     let mut d = Desktop::new(w, h, theme::DARK);
-    d.open(WindowSpec::fullscreen(w, h), Box::new(Shell::new(st.clone())));
-    d.open(WindowSpec::fullscreen(w, h), Box::new(welcome::Welcome::new(st)));
+    d.open(WindowSpec::fullscreen(w, h), Box::new(Shell::new(st)));
     d
 }

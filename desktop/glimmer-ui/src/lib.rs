@@ -9,7 +9,7 @@
 //! - [`wm`]: compositor and window manager (z-order, focus, drag, modal sheets, pointer)
 //! - [`input`]: event types and PS/2 keyboard/mouse decoders
 //! - [`ui`]: Glimmer controls (pill buttons, chips, cards, fields)
-//! - [`app`]: the Glimmer app itself and passwordless sign-in
+//! - [`app`]: the Glimmer app itself (no login; optional passkey sync)
 
 #![cfg_attr(not(feature = "std"), no_std)]
 

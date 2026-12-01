@@ -60,8 +60,7 @@ def move(dx, dy):
         mon(f"mouse_move {sx} {sy}", 0.05); dx -= sx; dy -= sy
 def click():
     mon("mouse_button 1", 0.15); mon("mouse_button 0", 0.2)
-shot("welcome", 1)
-key("ret"); shot("today")
+shot("today", 1)
 # Pointer: the cursor starts mid-screen. Home it to the top-left, then move.
 move(-3000, -3000)
 move(160, 218); shot("hover-community", 2)

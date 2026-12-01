@@ -15,7 +15,7 @@ It matches the Glimmer app on Mac and iPhone: the same sidebar (Today, Community
 | Input | `src/input.rs` | Events, plus PS/2 keyboard (scan code set 1) and mouse (3 and 4-byte wheel packets) decoders. Drivers feed bytes; USB HID can feed the same `Event`s. |
 | Controls | `src/ui.rs` | Pill buttons (prominent, outlined, soft, selected chip), icon buttons, cards, check circles, progress bars, avatars, text fields with a caret. Immediate mode: drawing a control records its hit area. |
 | The app | `src/app/` | Today, Community (voting, tabs, search), Coach, Plan, Insights, Habits, Settings and the rest; sheets for Log a moment and energy check-in; About this machine (a movable window). |
-| Sign-in | `src/app/welcome.rs`, `sheets.rs` | Passwordless. The device's own key continues straight in; Glimmer ID signs in with a passkey approved on a trusted phone (pairing code, no typing). There is no password field anywhere. |
+| No login | `src/app/mod.rs`, `sheets.rs` | The machine boots straight into Glimmer: no login screen, no lock screen, no password anywhere. The device's own key works silently. Glimmer ID is optional, only for syncing, approved with a passkey on a trusted phone (pairing code, no typing). |
 
 ## Running it
 
@@ -31,5 +31,5 @@ It matches the Glimmer app on Mac and iPhone: the same sidebar (Today, Community
 
 - GPU drawing: today it draws through the firmware framebuffer. When the NVIDIA modeset path lands, `Desktop::render`'s damage rectangle is what gets flipped.
 - USB keyboard and mouse (the drivers deliver HID reports; the event types are ready).
-- Network: Community shows posts saved on the device, Coach answers from built-in guidance, and Glimmer ID approval waits for a connection.
+- Network: Community shows posts saved on the device, Coach answers from built-in guidance, and optional Glimmer ID sync waits for a connection.
 - Device key generation (made at install, sealed in the TPM where present).

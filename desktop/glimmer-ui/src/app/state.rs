@@ -219,7 +219,6 @@ pub struct State {
     pub machine: Machine,
     /// Display name once signed in with a Glimmer ID passkey.
     pub glimmer_id: Option<String>,
-    pub unlocked: bool,
     pub posts: Vec<Post>,
     pub tasks: Vec<Task>,
     pub moments: Vec<String>,
@@ -243,7 +242,6 @@ impl State {
             zone: Zone::NewYork,
             machine,
             glimmer_id: None,
-            unlocked: false,
             posts: vec![
                 Post {
                     name: "Glimmer", handle: "@glimmer", avatar: '*', tint: 0, verified: true, ago: "5 hr. ago",

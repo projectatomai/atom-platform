@@ -60,8 +60,6 @@ fn main() {
             d.handle(Event::Key { key: Key::Char(c), mods });
         }
     };
-    shot(&mut d, "welcome");
-    d.handle(Event::Key { key: Key::Enter, mods });
     d.handle(Event::MouseTo { x: 1500, y: 900 });
     shot(&mut d, "today");
     d.handle(Event::Key { key: Key::Char('2'), mods });
@@ -92,6 +90,5 @@ fn main() {
     shot(&mut d, "settings");
     d.handle(Event::Key { key: Key::End, mods });
     let _ = std::fs::write(format!("{}/done", out), "");
-    std::mem::drop(typ);
     let _ = (&mut d, click);
 }

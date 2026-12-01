@@ -1,5 +1,5 @@
-//! Sheets and secondary windows: Log a moment, energy check-in, Glimmer ID
-//! passkey sign-in, About this machine.
+//! Sheets and secondary windows: Log a moment, energy check-in, optional
+//! Glimmer ID sync (passkey), About this machine.
 
 use super::{Shared, state::Machine};
 use crate::canvas::{Canvas, Rect};
@@ -263,7 +263,7 @@ impl App for GlimmerId {
                 }
             }
         }
-        font::SERIF_26_SEMI.draw_centered(ui.cv, 0, w, 190, "Sign in with your passkey", th.ink);
+        font::SERIF_26_SEMI.draw_centered(ui.cv, 0, w, 190, "Sync with your passkey", th.ink);
         font::SANS_17.draw_centered(ui.cv, 0, w, 226, "On your phone, open Glimmer and choose Approve a device.", th.ink2);
         font::SANS_17.draw_centered(ui.cv, 0, w, 252, "Check that it shows this code, then approve with your face or fingerprint.", th.ink2);
         // The code, in large digits on soft tiles.

@@ -432,7 +432,7 @@ fn settings(ui: &mut Ui<Act>, sh: &Shell, view: Rect, top: i32) -> i32 {
     let th = *ui.th;
     let st = sh.st.borrow();
     let (x, w) = column(view, 860);
-    let mut y = page_header(ui, x, top, "Your device, your look, your identity", "Settings");
+    let mut y = page_header(ui, x, top, "Your device, your look, your time", "Settings");
 
     // Appearance.
     ui.eyebrow(x, y + 16, "Appearance");
@@ -462,7 +462,7 @@ fn settings(ui: &mut Ui<Act>, sh: &Shell, view: Rect, top: i32) -> i32 {
     y += 180;
 
     // Identity: no passwords anywhere.
-    ui.eyebrow(x, y + 16, "Sign-in");
+    ui.eyebrow(x, y + 16, "Sync (optional)");
     y += 32;
     let r = Rect::new(x, y, w, 300);
     ui.card(r, false);
@@ -481,17 +481,17 @@ fn settings(ui: &mut Ui<Act>, sh: &Shell, view: Rect, top: i32) -> i32 {
     match &st.glimmer_id {
         Some(n) => {
             font::SANS_20_SEMI.draw(ui.cv, x + 66, y + 210, &format!("Glimmer ID: {}", n), th.ink);
-            font::SANS_17.draw(ui.cv, x + 66, y + 240, "Signed in with a passkey", th.ink2);
-            ui.pill(x + w - 160, y + 196, None, "Sign out", Style::Standard, Act::SignOut);
+            font::SANS_17.draw(ui.cv, x + 66, y + 240, "Syncing, approved with a passkey", th.ink2);
+            ui.pill(x + w - 200, y + 196, None, "Stop syncing", Style::Standard, Act::SignOut);
         }
         None => {
             font::SANS_20_SEMI.draw(ui.cv, x + 66, y + 210, "Glimmer ID", th.ink);
-            font::SANS_17.draw(ui.cv, x + 66, y + 240, "Sign in with a passkey to sync and post.", th.ink2);
-            ui.pill(x + w - 236, y + 196, Some("fingerprint"), "Use a passkey", Style::Prominent, Act::GlimmerId);
+            font::SANS_17.draw(ui.cv, x + 66, y + 240, "Optional. Add a passkey to sync with your phone and post.", th.ink2);
+            ui.pill(x + w - 290, y + 196, Some("fingerprint"), "Sync with a passkey", Style::Prominent, Act::GlimmerId);
         }
     }
     y += 300 + 18;
-    font::SANS_15.draw_wrapped(ui.cv, x, y + 16, w, 24, "Glimmer has no passwords. You approve with your face, fingerprint or a trusted phone, and a new device is approved from one you already use.", th.ink3);
+    font::SANS_15.draw_wrapped(ui.cv, x, y + 16, w, 24, "No login and no passwords. Glimmer opens straight away; syncing, if you want it, is approved on your phone with your face or fingerprint.", th.ink3);
     y += 76;
 
     ui.eyebrow(x, y + 16, "This machine");
@@ -501,9 +501,7 @@ fn settings(ui: &mut Ui<Act>, sh: &Shell, view: Rect, top: i32) -> i32 {
     icons::draw(ui.cv, "laptop", 24, x + 26, y + 38, th.t_purple);
     font::SANS_20.draw(ui.cv, x + 66, y + 58, &st.machine.kernel, th.ink);
     ui.pill(x + w - 280, y + 27, None, "About this machine", Style::Standard, Act::AboutMachine);
-    y += 130;
-    ui.pill(x, y, Some("power"), "Lock", Style::Standard, Act::Lock);
-    y + PILL_H
+    y + 100
 }
 
 // ---------------------------------------------------------------- The rest
