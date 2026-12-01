@@ -1,10 +1,11 @@
 """Glimmer Desktop prototype. Python/Tk; no sign-in or private data."""
+import os
 import queue
 import sys
 import threading
 from library import cache_path, matching, read_cached, read_remote, save_public
 
-def main() -> None:
+def main(kiosk: bool = False) -> None:
     import tkinter as tk
     from tkinter import ttk
     from tkinter.scrolledtext import ScrolledText
@@ -12,6 +13,9 @@ def main() -> None:
     window = tk.Tk()
     window.title("Glimmer Library")
     window.minsize(600, 440)
+    if kiosk:
+        # Booted straight into Glimmer: no window manager, so fill the screen ourselves.
+        window.geometry(f"{window.winfo_screenwidth()}x{window.winfo_screenheight()}+0+0")
     window.columnconfigure(0, weight=1)
     window.rowconfigure(2, weight=1)
     toolbar = ttk.Frame(window, padding=12)
@@ -24,6 +28,9 @@ def main() -> None:
     entry.grid(row=0, column=1, sticky="ew")
     refresh = ttk.Button(toolbar, text="Refresh")
     refresh.grid(row=0, column=2, padx=(8,0))
+    build = os.environ.get("GLIMMER_BUILD") if kiosk else None
+    if build:
+        ttk.Label(toolbar, text=f"Build {build}").grid(row=0, column=3, padx=(12,0))
     status = tk.StringVar(value="No offline copy yet.")
     ttk.Label(window, textvariable=status, padding=(12, 0, 12, 8)).grid(row=1, column=0, sticky="w")
     split = ttk.Panedwindow(window, orient=tk.HORIZONTAL)
@@ -110,11 +117,20 @@ def main() -> None:
         pass
     render()
     entry.focus_set()
+    if kiosk:
+        window.after(500, lambda: (window.focus_force(), entry.focus_set(), mark_ready()))
     window.mainloop()
+
+def mark_ready() -> None:
+    """Tell the boot health check the window is on screen (kiosk boot only)."""
+    target = os.environ.get("GLIMMER_READY_FILE")
+    if target:
+        with open(target, "w", encoding="utf-8") as file:
+            file.write("ready\n")
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--media"]:
         from media_server import main as serve_media
         serve_media(sys.argv[2:])
     else:
-        main()
+        main(kiosk=sys.argv[1:2] == ["--kiosk"])
