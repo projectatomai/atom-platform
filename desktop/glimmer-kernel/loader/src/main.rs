@@ -9,7 +9,7 @@
 
 mod efi;
 
-use boot_abi::{BootInfo, Framebuffer, MemKind, MemRegion, KERNEL_BASE, PHYS_OFFSET};
+use boot_abi::{BootInfo, Framebuffer, MemKind, MemRegion, Module, KERNEL_BASE, PHYS_OFFSET};
 use core::arch::asm;
 use core::panic::PanicInfo;
 
@@ -19,6 +19,8 @@ const STACK_PAGES: usize = 64; // 256 KiB
 const PT_PAGES: usize = 2048; // 8 MiB pool for page tables
 const MAX_DESC: usize = 1024;
 const MAX_REGIONS: usize = 1024;
+const MAX_MODULES: usize = 32;
+const MAX_MODULE_BYTES: usize = 256 << 20;
 
 fn outb(port: u16, v: u8) {
     unsafe { asm!("out dx, al", in("dx") port, in("al") v, options(nostack)) }
@@ -148,7 +150,11 @@ pub extern "efiapi" fn efi_main(image: efi::Handle, st: *mut efi::SystemTable) -
     let bs = unsafe { &*(*st).boot_services };
     (bs.set_watchdog_timer)(0, 0, 0, core::ptr::null());
 
-    let info_pages = (core::mem::size_of::<BootInfo>() + MAX_REGIONS * core::mem::size_of::<MemRegion>()) / 4096 + 1;
+    let info_pages = (core::mem::size_of::<BootInfo>()
+        + MAX_REGIONS * core::mem::size_of::<MemRegion>()
+        + MAX_MODULES * core::mem::size_of::<Module>())
+        / 4096
+        + 2;
     let mut info_phys = 0u64;
     if (bs.allocate_pages)(0, efi::LOADER_DATA, info_pages, &mut info_phys) != efi::SUCCESS {
         fail(st, "no memory for boot info\n");
@@ -156,6 +162,7 @@ pub extern "efiapi" fn efi_main(image: efi::Handle, st: *mut efi::SystemTable) -
     unsafe { core::ptr::write_bytes(info_phys as *mut u8, 0, info_pages * 4096) };
     let info = unsafe { &mut *(info_phys as *mut BootInfo) };
     let regions = (info_phys + core::mem::size_of::<BootInfo>() as u64 + 15) & !15;
+    let modules = regions + (MAX_REGIONS * core::mem::size_of::<MemRegion>()) as u64;
     info.magic = boot_abi::MAGIC;
     info.version = boot_abi::VERSION;
 
@@ -223,6 +230,13 @@ pub extern "efiapi" fn efi_main(image: efi::Handle, st: *mut efi::SystemTable) -
             }
         }
     }
+
+    let nmod = load_modules(image, bs, modules as *mut Module);
+    if nmod > 0 {
+        info.modules = (modules + PHYS_OFFSET) as *const Module;
+        info.modules_len = nmod as u64;
+    }
+    log("modules loaded", Some(nmod as u64));
 
     // TSC rate, measured against the firmware's 50 ms stall.
     let t0 = unsafe { core::arch::x86_64::_rdtsc() };
@@ -372,6 +386,103 @@ pub extern "efiapi" fn efi_main(image: efi::Handle, st: *mut efi::SystemTable) -
             in("rdi") info_phys + PHYS_OFFSET,
             options(noreturn)
         );
+    }
+}
+
+fn utf16(s: &str, out: &mut [u16]) {
+    let mut i = 0;
+    for c in s.chars() {
+        if i + 1 >= out.len() {
+            break;
+        }
+        out[i] = c as u16;
+        i += 1;
+    }
+    out[i] = 0;
+}
+
+/// Read every file under \\glimmer\\modules on the boot partition (sub-folders
+/// included, up to 4 deep) into memory the kernel keeps, for example NVIDIA's
+/// GSP firmware. Names are relative with '/', e.g. "nvidia/620.70.06/gsp_ga10x.bin".
+fn load_modules(image: efi::Handle, bs: &efi::BootServices, out: *mut Module) -> usize {
+    unsafe {
+        let mut li: *mut core::ffi::c_void = core::ptr::null_mut();
+        if (bs.handle_protocol)(image, &efi::LOADED_IMAGE_GUID, &mut li) != efi::SUCCESS {
+            return 0;
+        }
+        let dev = (*(li as *mut efi::LoadedImage)).device;
+        let mut fs: *mut core::ffi::c_void = core::ptr::null_mut();
+        if (bs.handle_protocol)(dev, &efi::SIMPLE_FS_GUID, &mut fs) != efi::SUCCESS {
+            return 0;
+        }
+        let fs = fs as *mut efi::SimpleFs;
+        let mut root: *mut efi::File = core::ptr::null_mut();
+        if ((*fs).open_volume)(fs, &mut root) != efi::SUCCESS {
+            return 0;
+        }
+        let mut path = [0u16; 32];
+        utf16("\\glimmer\\modules", &mut path);
+        let mut dir: *mut efi::File = core::ptr::null_mut();
+        let mut n = 0;
+        if ((*root).open)(root, &mut dir, path.as_ptr(), 1, 0) == efi::SUCCESS {
+            load_dir(bs, dir, &[], 0, out, &mut n);
+            ((*dir).close)(dir);
+        }
+        ((*root).close)(root);
+        n
+    }
+}
+
+unsafe fn load_dir(bs: &efi::BootServices, dir: *mut efi::File, prefix: &[u8], depth: u32, out: *mut Module, n: &mut usize) {
+    unsafe {
+        let mut buf = [0u8; 1024];
+        loop {
+            let mut size = buf.len();
+            if ((*dir).read)(dir, &mut size, buf.as_mut_ptr()) != efi::SUCCESS || size == 0 || *n >= MAX_MODULES {
+                return;
+            }
+            let fsize = rd::<u64>(&buf, efi::FILE_INFO_SIZE) as usize;
+            let is_dir = rd::<u64>(&buf, efi::FILE_INFO_ATTR) & efi::FILE_DIRECTORY != 0;
+            let wname = buf.as_ptr().add(efi::FILE_INFO_NAME) as *const u16;
+            // Full relative name: prefix + name (ASCII only).
+            let mut name = [0u8; 64];
+            let mut k = prefix.len().min(63);
+            name[..k].copy_from_slice(&prefix[..k]);
+            let mut j = 0;
+            while *wname.add(j) != 0 && k < 63 {
+                let c = *wname.add(j);
+                name[k] = if c < 0x80 { c as u8 } else { b'?' };
+                k += 1;
+                j += 1;
+            }
+            let base = &name[prefix.len().min(63)..k];
+            if base == b"." || base == b".." {
+                continue;
+            }
+            let mut f: *mut efi::File = core::ptr::null_mut();
+            if ((*dir).open)(dir, &mut f, wname, 1, 0) != efi::SUCCESS {
+                continue;
+            }
+            if is_dir {
+                if depth < 4 && k < 62 {
+                    name[k] = b'/';
+                    load_dir(bs, f, &name[..k + 1], depth + 1, out, n);
+                }
+            } else if fsize > 0 && fsize <= MAX_MODULE_BYTES {
+                let mut m = Module { name, base: 0, len: fsize as u64 };
+                if (bs.allocate_pages)(0, efi::LOADER_DATA, fsize.div_ceil(4096), &mut m.base) == efi::SUCCESS {
+                    let mut got = fsize;
+                    if ((*f).read)(f, &mut got, m.base as *mut u8) == efi::SUCCESS && got == fsize {
+                        *out.add(*n) = m;
+                        *n += 1;
+                        serial("loader: module ");
+                        serial(core::str::from_utf8(&name[..k]).unwrap_or("?"));
+                        serial("\r\n");
+                    }
+                }
+            }
+            ((*f).close)(f);
+        }
     }
 }
 

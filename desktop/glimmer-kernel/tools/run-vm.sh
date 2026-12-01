@@ -24,6 +24,10 @@ else
   code=/usr/share/OVMF/OVMF_CODE_4M.fd; vars=/usr/share/OVMF/OVMF_VARS_4M.fd
 fi
 cp "$vars" "$out/vars.fd"
+# Test module, standing in for NVIDIA GSP firmware.
+mkdir -p "$out/esp/glimmer/modules/test/sub"
+printf 'glimmer module test\n' > "$out/esp/glimmer/modules/test/sub/hello.txt"
+[ -n "${MODULES_DIR:-}" ] && cp -r "$MODULES_DIR"/. "$out/esp/glimmer/modules/"
 rm -f "$out/serial.log" "$out/mon.sock"
 accel=tcg; [ -w /dev/kvm ] && accel=kvm
 qemu-system-x86_64 -machine q35,accel=$accel,smm=on -cpu max -m 2G -smp 2 \

@@ -38,6 +38,7 @@ tools/run-vm.sh OUT unsigned-secure  # must be refused by the firmware
 | Interrupts | Legacy PIC masked; local APIC (xAPIC, x2APIC when present) on; 100 Hz timer calibrated against the TSC (5 ticks in 50 ms). A driver vector allocated through `kapi::irq` received a self-sent interrupt: the same path MSI/MSI-X use. |
 | PCI Express | ECAM from ACPI MCFG, capabilities, BAR sizing and mapping, MSI and MSI-X programming. |
 | NVIDIA | For any NVIDIA display device: map BAR0, read chip (`PMC_BOOT_42`), VRAM and PCIe link. Not yet run on real hardware. |
+| Firmware files | The loader reads `\glimmer\modules\**` from the boot partition; the kernel finds them by name (`kapi::modules::get`). |
 | Interface | The Glimmer screen with anti-aliased Inter text. |
 | Secure Boot | Signed: boots with Secure Boot enforcing (`SecureBoot=1`). Unsigned: the firmware refuses it (`Access Denied`). |
 
@@ -55,6 +56,7 @@ Not yet: keyboard/mouse, storage, network, other CPUs, processes and system call
 | Interrupts | `irq::alloc_vector(handler: fn(usize), ctx) -> Option<u8>`, then `Device::enable_msi(v)` or `enable_msix(entry, v)`; `irq::free_vector`. Handlers run with interrupts off; EOI is automatic. |
 | Time | `time::now_ns()`, `time::sleep_us(us)` (busy wait), `time::ticks()` at `TICK_HZ` = 100 |
 | Locking | `sync::SpinLock<T>` (disables interrupts while held) |
+| Firmware files | `modules::get("nvidia/620.70.06/gsp_ga10x.bin") -> Option<&[u8]>`. The loader reads everything under `\glimmer\modules\` on the boot partition (sub-folders kept as `/` paths). Not yet hash-checked by the loader; GSP images are verified by the GPU itself. |
 | Logging | `log!(...)`: serial, plus the in-memory console the interface can show |
 | CPUs | `arch::apic::{id, send_ipi(apic_id, vector, mode)}` (mode 5 INIT, 6 start-up), `acpi::cpus(rsdp, &mut ids)` |
 

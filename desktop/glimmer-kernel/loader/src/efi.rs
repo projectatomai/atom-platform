@@ -68,7 +68,9 @@ pub struct BootServices {
     pub allocate_pool: extern "efiapi" fn(u32, usize, *mut *mut u8) -> Status,
     _free_pool: usize,
     _events: [usize; 6],
-    _protocols: [usize; 9],
+    _protocols: [usize; 3],
+    pub handle_protocol: extern "efiapi" fn(Handle, *const Guid, *mut *mut c_void) -> Status,
+    _protocols2: [usize; 5],
     _load_image: usize,
     _start_image: usize,
     _exit: usize,
@@ -172,3 +174,35 @@ pub fn global_u8(st: *mut SystemTable, name: &str) -> Option<u8> {
         if s == SUCCESS && size >= 1 { Some(v[0]) } else { None }
     }
 }
+
+pub const LOADED_IMAGE_GUID: Guid = Guid(0x5b1b31a1, 0x9562, 0x11d2, [0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b]);
+pub const SIMPLE_FS_GUID: Guid = Guid(0x964e5b22, 0x6459, 0x11d2, [0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b]);
+
+#[repr(C)]
+pub struct LoadedImage {
+    pub revision: u32,
+    pub parent: Handle,
+    pub system_table: *mut SystemTable,
+    pub device: Handle,
+}
+
+#[repr(C)]
+pub struct SimpleFs {
+    pub revision: u64,
+    pub open_volume: extern "efiapi" fn(*mut SimpleFs, *mut *mut File) -> Status,
+}
+
+#[repr(C)]
+pub struct File {
+    pub revision: u64,
+    pub open: extern "efiapi" fn(*mut File, *mut *mut File, *const u16, u64, u64) -> Status,
+    pub close: extern "efiapi" fn(*mut File) -> Status,
+    _delete: usize,
+    pub read: extern "efiapi" fn(*mut File, *mut usize, *mut u8) -> Status,
+}
+
+/// Offsets inside EFI_FILE_INFO.
+pub const FILE_INFO_SIZE: usize = 8;
+pub const FILE_INFO_ATTR: usize = 72;
+pub const FILE_INFO_NAME: usize = 80;
+pub const FILE_DIRECTORY: u64 = 0x10;
