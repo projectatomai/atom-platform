@@ -15,6 +15,7 @@ pub mod acpi;
 pub mod arch;
 pub mod drivers;
 pub mod pci;
+pub mod proc;
 pub mod sched;
 pub mod ui;
 
@@ -40,6 +41,7 @@ pub extern "sysv64" fn _start(info: &'static BootInfo) -> ! {
     unsafe {
         arch::init_gdt();
         arch::init_idt();
+        arch::user::init();
     }
 
     let ram = mem::init(info);
@@ -110,6 +112,8 @@ pub extern "sysv64" fn _start(info: &'static BootInfo) -> ! {
     sched::init();
     kapi::work::init();
     sched_self_test();
+    proc::init_clock();
+    run_first_program(&devices, ncpu, ram);
     drivers::init(info, &devices);
 
     // Prove the timer interrupt is live before claiming boot is complete.
@@ -161,6 +165,28 @@ fn irq_self_test() {
     let got = SELF_TEST.load(core::sync::atomic::Ordering::SeqCst);
     log!("irq: vector {} self-test {}", v, if got == 7 { "delivered" } else { "FAILED" });
     kapi::irq::free_vector(v);
+}
+
+/// If the boot partition carries a Linux program at /bin/hello, run it: the
+/// end-to-end check of user mode, system calls and the Linux personality.
+fn run_first_program(devices: &[pci::Device], ncpu: usize, ram_pages: u64) {
+    if kapi::modules::get("root/bin/hello").is_none() {
+        log!("proc: no /bin/hello on the boot partition; skipping user-mode test");
+        return;
+    }
+    let gpus = devices
+        .iter()
+        .filter(|d| d.vendor == 0x10de && d.class == 0x03)
+        .map(|d| format!("{:04x}:{:02x}:{:02x}.{}", d.seg, d.bus, d.dev, d.func))
+        .collect();
+    let sys = linux_abi::vfs::SystemInfo { cpus: ncpu.max(1) as u32, mem_total_kb: ram_pages * 4, gpus };
+    match proc::spawn("/bin/hello", &["/bin/hello", "from-glimmer"], sys) {
+        Ok(pid) => {
+            let code = proc::wait(pid);
+            log!("proc: /bin/hello finished with code {} ({})", code, if code == 0 { "OK" } else { "FAILED" });
+        }
+        Err(e) => log!("proc: could not start /bin/hello: {}", e),
+    }
 }
 
 static WQ: sched::WaitQueue = sched::WaitQueue::new();

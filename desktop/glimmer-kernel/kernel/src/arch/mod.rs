@@ -1,6 +1,7 @@
 //! x86-64 basics: port I/O, CPUID, MSRs, control registers, GDT/TSS, IDT.
 
 pub mod apic;
+pub mod user;
 
 use core::arch::{asm, global_asm};
 use core::ptr::addr_of;
@@ -96,6 +97,10 @@ pub fn brand(buf: &mut [u8; 48]) -> &str {
 
 pub const KERNEL_CS: u16 = 0x08;
 pub const KERNEL_DS: u16 = 0x10;
+/// Ring-3 selectors (RPL 3). Order fixed by SYSRET: data at 0x18, code at 0x20.
+pub const USER_DS: u16 = 0x18 | 3;
+pub const USER_CS: u16 = 0x20 | 3;
+const TSS_SEL: u16 = 0x28;
 
 #[repr(C, packed)]
 struct Tss {
@@ -109,7 +114,7 @@ struct Tss {
 }
 
 static mut TSS: Tss = Tss { _r0: 0, rsp: [0; 3], _r1: 0, ist: [0; 7], _r2: 0, _r3: 0, iomap: 104 };
-static mut GDT: [u64; 5] = [0, 0x00af_9a00_0000_ffff, 0x00cf_9200_0000_ffff, 0, 0];
+static mut GDT: [u64; 7] = [0, 0x00af_9a00_0000_ffff, 0x00cf_9200_0000_ffff, 0x00cf_f200_0000_ffff, 0x00af_fa00_0000_ffff, 0, 0];
 #[repr(C, align(16))]
 struct Stack([u8; 16384]);
 static mut FAULT_STACK: Stack = Stack([0; 16384]);
@@ -125,9 +130,9 @@ pub unsafe fn init_gdt() {
         TSS.ist[0] = addr_of!(FAULT_STACK) as u64 + 16384;
         let base = addr_of!(TSS) as u64;
         let limit = (core::mem::size_of::<Tss>() - 1) as u64;
-        GDT[3] = limit & 0xffff | (base & 0xff_ffff) << 16 | 0x89 << 40 | (limit >> 16 & 0xf) << 48 | (base >> 24 & 0xff) << 56;
-        GDT[4] = base >> 32;
-        let d = Dtr { limit: (5 * 8 - 1) as u16, base: addr_of!(GDT) as u64 };
+        GDT[5] = limit & 0xffff | (base & 0xff_ffff) << 16 | 0x89 << 40 | (limit >> 16 & 0xf) << 48 | (base >> 24 & 0xff) << 56;
+        GDT[6] = base >> 32;
+        let d = Dtr { limit: (7 * 8 - 1) as u16, base: addr_of!(GDT) as u64 };
         asm!(
             "lgdt [{d}]",
             "push 0x08",
@@ -139,12 +144,19 @@ pub unsafe fn init_gdt() {
             "mov ds, {s:x}", "mov es, {s:x}", "mov ss, {s:x}",
             "xor {s:e}, {s:e}",
             "mov fs, {s:x}", "mov gs, {s:x}",
-            "mov {s:x}, 0x18",
+            "mov {s:x}, 0x28",
             "ltr {s:x}",
             d = in(reg) &d, t = out(reg) _, s = out(reg) _,
         );
     }
 }
+
+/// Kernel stack used when an interrupt or exception arrives from ring 3.
+pub fn set_kernel_stack(top: u64) {
+    unsafe { (*core::ptr::addr_of_mut!(TSS)).rsp[0] = top };
+}
+
+const _: () = assert!(TSS_SEL == 0x28);
 
 // ---------------------------------------------------------------- IDT
 
@@ -153,6 +165,11 @@ global_asm!(include_str!(concat!(env!("OUT_DIR"), "/isr.s")));
 global_asm!(
     ".section .text",
     "isr_common:",
+    // From ring 3? Switch GS to the per-CPU block (frame CS is at rsp+24).
+    "test qword ptr [rsp + 24], 3",
+    "jz 1f",
+    "swapgs",
+    "1:",
     "push rax", "push rbx", "push rcx", "push rdx", "push rsi", "push rdi", "push rbp",
     "push r8", "push r9", "push r10", "push r11", "push r12", "push r13", "push r14", "push r15",
     "mov rdi, rsp",
@@ -164,6 +181,10 @@ global_asm!(
     "pop r15", "pop r14", "pop r13", "pop r12", "pop r11", "pop r10", "pop r9", "pop r8",
     "pop rbp", "pop rdi", "pop rsi", "pop rdx", "pop rcx", "pop rbx", "pop rax",
     "add rsp, 16",
+    "test qword ptr [rsp + 8], 3",
+    "jz 2f",
+    "swapgs",
+    "2:",
     "iretq",
     h = sym crate::kapi::irq::dispatch,
 );

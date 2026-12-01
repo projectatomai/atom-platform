@@ -50,6 +50,9 @@ const NAMES: [&str; 32] = [
 /// Called from the assembly entry stub for every vector.
 pub extern "C" fn dispatch(f: &mut Frame) {
     let v = f.vector as usize;
+    if v < 32 && f.cs & 3 == 3 {
+        crate::proc::user_fault(f, NAMES[v]);
+    }
     if v < 32 {
         unsafe { crate::kapi::serial::LOG_LOCK.force_unlock() };
         crate::log!(

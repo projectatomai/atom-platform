@@ -34,6 +34,22 @@ pub struct Thread {
     pub state: State,
     rsp: u64,
     stack: Option<(u64, u64)>, // phys, pages (None for the boot thread)
+    kstack_top: u64,
+    /// Set for threads that run user code.
+    user: Option<Box<UserCtx>>,
+}
+
+/// What a user-mode thread carries besides its kernel stack.
+pub struct UserCtx {
+    pub pid: u32,
+    /// Physical address of the process's PML4.
+    pub cr3: u64,
+    pub fs_base: u64,
+    pub fpu: crate::arch::user::FpuState,
+    /// Address the kernel clears and futex-wakes when the thread exits.
+    pub clear_child_tid: u64,
+    /// Saved user registers of the SYSCALL in progress (for clone).
+    pub frame: u64,
 }
 
 struct Sched {
@@ -80,7 +96,7 @@ extern "C" fn thread_exit_trampoline() -> ! {
 /// Turn the boot flow into thread 0 (it becomes the idle thread when it
 /// calls `idle()`) and enable preemption.
 pub fn init() {
-    let boot = Box::new(Thread { id: 0, name: "boot", state: State::Running, rsp: 0, stack: None });
+    let boot = Box::new(Thread { id: 0, name: "boot", state: State::Running, rsp: 0, stack: None, kstack_top: 0, user: None });
     let mut threads = BTreeMap::new();
     threads.insert(0, boot);
     *SCHED.lock() = Some(Sched { threads, runq: VecDeque::new(), current: 0, zombies: Vec::new() });
@@ -93,6 +109,12 @@ pub fn current() -> ThreadId {
 
 /// Start a kernel thread running `f(arg)`. Returns its id.
 pub fn spawn(name: &'static str, f: fn(usize), arg: usize) -> ThreadId {
+    spawn_with(name, f, arg, None)
+}
+
+/// Start a thread that will run user code: `f(arg)` runs first on its
+/// kernel stack and is expected to call `arch::user::enter`.
+pub fn spawn_with(name: &'static str, f: fn(usize), arg: usize, user: Option<Box<UserCtx>>) -> ThreadId {
     let phys = mem::alloc_frames(STACK_PAGES, mem::PAGE).expect("no memory for a thread stack");
     let top = mem::phys_to_virt(phys) + STACK_PAGES * mem::PAGE;
     // Initial frame popped by sched_switch: r15 r14 r13 r12 rbx rbp, then ret.
@@ -100,7 +122,7 @@ pub fn spawn(name: &'static str, f: fn(usize), arg: usize) -> ThreadId {
     let rsp = top - 64;
     unsafe { core::ptr::copy_nonoverlapping(frame.as_ptr(), rsp as *mut u64, 8) };
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let t = Box::new(Thread { id, name, state: State::Ready, rsp, stack: Some((phys, STACK_PAGES)) });
+    let t = Box::new(Thread { id, name, state: State::Ready, rsp, stack: Some((phys, STACK_PAGES)), kstack_top: top, user });
     let mut g = SCHED.lock();
     let s = g.as_mut().expect("scheduler not started");
     s.threads.insert(id, t);
@@ -153,9 +175,23 @@ fn schedule() {
         if cur_state == State::Dead {
             s.zombies.push(cur);
         }
+        // User state: save the outgoing thread's SSE registers, load the
+        // incoming thread's, switch address space, kernel stack and FS.
+        if let Some(u) = s.threads.get_mut(&cur).unwrap().user.as_mut() {
+            u.fpu.save();
+        }
         let nt = s.threads.get_mut(&next).unwrap();
         nt.state = State::Running;
         let new = nt.rsp;
+        if let Some(u) = nt.user.as_ref() {
+            u.fpu.restore();
+            if arch::cr3() & !0xfff != u.cr3 {
+                unsafe { arch::set_cr3(u.cr3) };
+            }
+            arch::user::switch_to(nt.kstack_top, u.fs_base);
+        } else {
+            arch::user::switch_to(nt.kstack_top, 0);
+        }
         s.current = next;
         let save = &mut s.threads.get_mut(&cur).unwrap().rsp as *mut u64;
         (save, new)
@@ -300,6 +336,42 @@ impl WaitQueue {
             wake(id);
         }
     }
+}
+
+/// Run `f` on the current thread's user context, if it has one.
+pub fn with_user<R>(f: impl FnOnce(&mut UserCtx) -> R) -> Option<R> {
+    let mut g = SCHED.lock();
+    let s = g.as_mut()?;
+    let cur = s.current;
+    s.threads.get_mut(&cur)?.user.as_deref_mut().map(f)
+}
+
+/// Mark another thread dead (for exit_group). Its stack is freed later.
+pub fn kill(id: ThreadId) {
+    let mut g = SCHED.lock();
+    let Some(s) = g.as_mut() else { return };
+    if id == s.current {
+        return;
+    }
+    if let Some(t) = s.threads.get_mut(&id) {
+        t.state = State::Dead;
+        s.zombies.push(id);
+    }
+}
+
+/// Ids of all live threads of a process.
+pub fn threads_of(pid: u32) -> Vec<ThreadId> {
+    SCHED
+        .lock()
+        .as_ref()
+        .map(|s| {
+            s.threads
+                .values()
+                .filter(|t| t.state != State::Dead && t.user.as_ref().map(|u| u.pid) == Some(pid))
+                .map(|t| t.id)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Snapshot of (id, name, state) for diagnostics.

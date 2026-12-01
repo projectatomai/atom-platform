@@ -214,13 +214,31 @@ pub fn map_mmio(phys: u64, len: u64, cache: Cache) -> u64 {
     phys_to_virt(phys)
 }
 
-/// Drop the loader's identity map so the lower half is free for processes.
+static KERNEL_PML4: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Drop the loader's identity map so the lower half is free for processes,
+/// and give every upper-half slot a table so all address spaces share the
+/// kernel half forever (they copy these 256 entries once).
 pub fn drop_identity_map() {
-    let pml4 = phys_to_virt(arch::cr3() & ADDR) as *mut u64;
+    let root = arch::cr3() & ADDR;
+    let pml4 = phys_to_virt(root) as *mut u64;
     unsafe {
         for i in 0..256 {
             *pml4.add(i) = 0;
         }
+        for i in 256..512 {
+            if *pml4.add(i) & P == 0 {
+                let t = alloc_frames(1, PAGE).expect("no memory for kernel page tables");
+                core::ptr::write_bytes(phys_to_virt(t) as *mut u8, 0, PAGE as usize);
+                *pml4.add(i) = t | P | W;
+            }
+        }
         arch::set_cr3(arch::cr3());
     }
+    KERNEL_PML4.store(root, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Physical address of the kernel's own PML4 (no user half).
+pub fn kernel_pml4() -> u64 {
+    KERNEL_PML4.load(core::sync::atomic::Ordering::Relaxed)
 }
