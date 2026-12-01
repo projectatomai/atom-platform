@@ -89,6 +89,12 @@ The kernel side (`kernel/src/drivers/update/`) blesses a trial slot after 15 s o
 
 `tools/test-ab.sh OUT good|hang|unsigned` runs the whole cycle in one VM with real resets. All three pass (2026-12-01): a good update is blessed; a hanging update is reset twice by the watchdog and the machine returns to slot A; an unsigned update under Secure Boot is refused and slot A boots.
 
+## Booting on Gojira (Secure Boot)
+
+Gojira's firmware trusts only Microsoft's keys, so it refuses our image until our certificate is in its db. `tools/sb-kit.sh KEY_DIR OUT_DIR` signs the loader with our key (created on first use; the project keeps it in project files under `glimmer-kernel/secure-boot-key`, never in git) and writes a USB kit: `EFI/BOOT/BOOTX64.EFI`, `glimmer/modules/`, and `glimmer-db.cer`. To enroll, open firmware setup, go to Secure Boot > Key Management > db > Append (or "Enroll from file"), and choose `glimmer-db.cer`. Keep the Microsoft keys so the installed Linux Glimmer still boots. Then pick the USB stick in the boot menu. There is no password or MOK step.
+
+Proven in the VM with Microsoft-only firmware (`tools/run-vm.sh OUT ms`): the image is refused (`Access Denied`). After the same db append (`ms-enrolled`, uses `virt-fw-vars` from `pip install virt-firmware`), it boots with Secure Boot enforcing.
+
 ## No passwords
 
 There is no concept of a password anywhere in this OS.

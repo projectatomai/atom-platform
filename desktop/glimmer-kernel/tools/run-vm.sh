@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Boot the Glimmer kernel in QEMU with OVMF UEFI firmware.
-#   tools/run-vm.sh OUT_DIR [secure]
+#   tools/run-vm.sh OUT_DIR [secure|unsigned-secure|ms|ms-enrolled]
 # Writes OUT_DIR/serial.log and OUT_DIR/screen.png. With "secure", the kernel
 # is signed with OVMF's snakeoil test key and booted with Secure Boot enforcing.
+# "ms" and "ms-enrolled" stand in for Gojira: firmware that trusts only
+# Microsoft's keys, without and with our certificate appended to db. Both
+# sign with the key in SB_KEY_DIR (default OUT_DIR/keys, via tools/sb-kit.sh).
 # Optional env: SECS (boot timeout), NVME_IMG (raw image for the NVMe drive),
 # NIC (e1000e|igb), NETDEV_OPTS (extra user-net options, e.g.
 # hostfwd=tcp::5555-:80), EXTRA_QEMU (more qemu args), INPUT (monitor
@@ -24,6 +27,17 @@ elif [ "$mode" = secure ]; then
   sbsign --key "$out/sb.key" --cert /usr/share/ovmf/PkKek-1-snakeoil.pem \
     --output "$out/esp/EFI/BOOT/BOOTX64.EFI" "$efi" >&2
   code=/usr/share/OVMF/OVMF_CODE_4M.snakeoil.fd; vars=/usr/share/OVMF/OVMF_VARS_4M.snakeoil.fd
+elif [ "$mode" = ms ] || [ "$mode" = ms-enrolled ]; then
+  keys="${SB_KEY_DIR:-$out/keys}"
+  MODULES_DIR= "$here/tools/sb-kit.sh" "$keys" "$out/kit" >/dev/null
+  cp "$out/kit/EFI/BOOT/BOOTX64.EFI" "$out/esp/EFI/BOOT/BOOTX64.EFI"
+  code=/usr/share/OVMF/OVMF_CODE_4M.ms.fd; vars=/usr/share/OVMF/OVMF_VARS_4M.ms.fd
+  if [ "$mode" = ms-enrolled ]; then
+    # What the firmware setup screen's "append db" does.
+    virt-fw-vars --input "$vars" --output "$out/vars-enrolled.fd" \
+      --add-db 7d1e1a3c-8f2b-4c5e-9a61-676c696d6d72 "$out/kit/glimmer-db.cer" >/dev/null
+    vars="$out/vars-enrolled.fd"
+  fi
 else
   cp "$efi" "$out/esp/EFI/BOOT/BOOTX64.EFI"
   code=/usr/share/OVMF/OVMF_CODE_4M.fd; vars=/usr/share/OVMF/OVMF_VARS_4M.fd
