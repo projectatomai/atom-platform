@@ -30,7 +30,7 @@ const MAX_WND: usize = 65535;
 const OUR_MSS: u16 = (ipv4::MTU - ipv4::HDR - 20) as u16;
 const DEFAULT_MSS: u16 = 536;
 const RTO_INIT: u64 = 1000;
-const RTO_MIN: u64 = 200;
+const RTO_MIN: u64 = 300; // above the common 200 ms delayed-ACK timer
 const RTO_MAX: u64 = 60_000;
 const SYN_TRIES: u32 = 6;
 const DATA_TRIES: u32 = 12;
@@ -440,7 +440,9 @@ fn output(iface: &mut Iface, t: &mut Tcb, now: u64) {
             }
             continue;
         }
-        if t.fin_queued && !t.fin_sent {
+        // FIN takes one sequence number: send it only when the peer's window has room
+        // (otherwise it is dropped; the next window update brings us back here).
+        if t.fin_queued && !t.fin_sent && (flight < t.snd_wnd || t.retries > 0) {
             let (seq, ack) = (t.snd_nxt, t.rcv_nxt);
             segment(iface, t, seq, ack, FIN | ACK, &[], false, now);
             t.snd_nxt = t.snd_nxt.wrapping_add(1);
