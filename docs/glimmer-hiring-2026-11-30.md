@@ -4,12 +4,13 @@ Revision: 2026-11-30. Owner decision.
 
 ## First come, first served
 
-We hire in the order people apply. When a role opens, the first applicant who meets the role's stated requirements gets the job. No ranking candidates against each other, no rounds of interviews to find the "best" one. This matches Glimmer's belief in no competition.
+We read every resume that comes in, in the order it arrives, and interview in that order. When a role opens, the first applicant who meets the role's stated requirements and passes the interview gets the job. We don't rank candidates against each other or hold out for a "best" one. This matches Glimmer's belief in no competition.
 
-- Each role lists its requirements up front: for example a required trade license, a background check for work in people's homes, or the hours and location. The requirements are the only filter.
-- Applications are timestamped when they arrive. We check them in that order, and the first one that meets every requirement is offered the role.
-- If that person declines or doesn't meet a requirement on checking, we move to the next applicant in line.
-- The order and the requirements are the same for everyone.
+- Each role lists its requirements up front: for example a required trade license, a background check for work in people's homes, or the hours and location.
+- Every resume is timestamped when it arrives, and a person reads every one, in that order.
+- We interview applicants who meet the requirements, in the order they applied. The interview checks that the person can do the job and fits how we work. It isn't a contest against other candidates.
+- The first applicant who passes the interview is offered the role. If they decline or don't pass, we move to the next applicant in line.
+- The order, the requirements and the interview are the same for everyone.
 
 ## Mistakes: we correct, we don't count strikes
 
