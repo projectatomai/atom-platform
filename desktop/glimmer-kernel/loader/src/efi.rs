@@ -155,7 +155,8 @@ pub const GLOBAL_VARIABLE: Guid = Guid(0x8be4df61, 0x93ca, 0x11d2, [0xaa, 0x0d, 
 pub struct RuntimeServices {
     pub hdr: TableHeader,
     _time: [usize; 4],
-    _virt: [usize; 2],
+    pub set_virtual_address_map: extern "efiapi" fn(usize, usize, u32, *mut u8) -> Status,
+    _convert_pointer: usize,
     pub get_variable: extern "efiapi" fn(*const u16, *const Guid, *mut u32, *mut usize, *mut u8) -> Status,
 }
 
@@ -206,3 +207,5 @@ pub const FILE_INFO_SIZE: usize = 8;
 pub const FILE_INFO_ATTR: usize = 72;
 pub const FILE_INFO_NAME: usize = 80;
 pub const FILE_DIRECTORY: u64 = 0x10;
+
+pub const MEMORY_RUNTIME: u64 = 1 << 63;

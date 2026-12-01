@@ -11,3 +11,8 @@ use boot_abi::BootInfo;
 pub fn init(_info: &BootInfo, _devices: &[Device]) {
     // Drivers thread: storage, USB, network register here.
 }
+
+/// Called from the idle loop at least once per timer tick (100 Hz), with
+/// interrupts enabled. Polled drivers and the watchdog pet live here until
+/// they move to interrupts. Keep it short; never block.
+pub fn poll() {}

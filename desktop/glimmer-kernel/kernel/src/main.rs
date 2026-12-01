@@ -47,6 +47,13 @@ pub extern "sysv64" fn _start(info: &'static BootInfo) -> ! {
     unsafe { kapi::heap::HEAP.init(mem::phys_to_virt(heap) as *mut u8, HEAP_BYTES as usize) };
     log!("memory: {} MiB RAM, heap {} MiB, {} MiB free", ram >> 8, HEAP_BYTES >> 20, mem::free_pages() >> 8);
 
+    kapi::uefi::init(info.runtime_services);
+    let mut sb = [0u8; 1];
+    log!(
+        "uefi runtime services: {:#x}, SecureBoot read back from the kernel: {:?}",
+        info.runtime_services,
+        kapi::uefi::get_variable("SecureBoot", &kapi::uefi::GLOBAL_VARIABLE, &mut sb).map(|_| sb[0])
+    );
     kapi::modules::init(info);
     kapi::modules::list(|name, len| log!("module: {} ({} bytes)", name, len));
 
@@ -131,6 +138,7 @@ pub extern "sysv64" fn _start(info: &'static BootInfo) -> ! {
     }
     log!("glimmer-kernel: boot complete");
     loop {
+        drivers::poll();
         arch::wait();
     }
 }

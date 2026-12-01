@@ -39,6 +39,7 @@ tools/run-vm.sh OUT unsigned-secure  # must be refused by the firmware
 | PCI Express | ECAM from ACPI MCFG, capabilities, BAR sizing and mapping, MSI and MSI-X programming. |
 | NVIDIA | For any NVIDIA display device: map BAR0, read chip (`PMC_BOOT_42`), VRAM and PCIe link. Not yet run on real hardware. |
 | Firmware files | The loader reads `\glimmer\modules\**` from the boot partition; the kernel finds them by name (`kapi::modules::get`). |
+| Firmware runtime | Runtime services moved to the direct map (`SetVirtualAddressMap`); the kernel read `SecureBoot=1` back through them. |
 | Interface | The Glimmer screen with anti-aliased Inter text. |
 | Secure Boot | Signed: boots with Secure Boot enforcing (`SecureBoot=1`). Unsigned: the firmware refuses it (`Access Denied`). |
 
@@ -57,6 +58,8 @@ Not yet: keyboard/mouse, storage, network, other CPUs, processes and system call
 | Time | `time::now_ns()`, `time::sleep_us(us)` (busy wait), `time::ticks()` at `TICK_HZ` = 100 |
 | Locking | `sync::SpinLock<T>` (disables interrupts while held) |
 | Firmware files | `modules::get("nvidia/620.70.06/gsp_ga10x.bin") -> Option<&[u8]>`. The loader reads everything under `\glimmer\modules\` on the boot partition (sub-folders kept as `/` paths). Not yet hash-checked by the loader; GSP images are verified by the GPU itself. |
+| Firmware variables, reset | `uefi::get_variable(name, guid, buf)`, `uefi::set_variable(name, guid, attrs, data)`, `uefi::reset(0 cold / 1 warm / 2 off)`. The loader moves runtime services into the direct map. |
+| Polling | `drivers::poll()` runs from the idle loop at least every tick (100 Hz). Never block in it. |
 | Logging | `log!(...)`: serial, plus the in-memory console the interface can show |
 | CPUs | `arch::apic::{id, send_ipi(apic_id, vector, mode)}` (mode 5 INIT, 6 start-up), `acpi::cpus(rsdp, &mut ids)` |
 

@@ -12,7 +12,7 @@
 #![no_std]
 
 pub const MAGIC: u64 = u64::from_le_bytes(*b"GLIMMER1");
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const PHYS_OFFSET: u64 = 0xffff_8000_0000_0000;
 pub const KERNEL_BASE: u64 = 0xffff_ffff_8000_0000;
 
@@ -92,6 +92,11 @@ pub struct BootInfo {
     pub firmware_vendor: [u16; 64],
     /// TSC ticks per second if the loader measured it (0 = unknown).
     pub tsc_hz: u64,
+    /// Virtual address of the UEFI Runtime Services table (GetVariable,
+    /// SetVariable, ResetSystem, ...), or 0. The loader has called
+    /// SetVirtualAddressMap so every runtime region sits at PHYS_OFFSET + phys.
+    /// Calls use the `efiapi` ABI; take a lock, firmware is not reentrant.
+    pub runtime_services: u64,
 }
 
 impl BootInfo {

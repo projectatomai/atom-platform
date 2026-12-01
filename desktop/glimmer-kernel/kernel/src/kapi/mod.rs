@@ -7,6 +7,7 @@
 //! - `modules`: firmware files from the boot partition (`modules::get(name)`)
 //! - `time`: monotonic clock, busy-wait sleeps, periodic tick
 //! - `sync`: `SpinLock` (interrupt-safe)
+//! - `uefi`: firmware variables and reset (runtime services)
 //! - `log!` / `console`: serial log, kept in memory for the interface
 
 pub mod console;
@@ -17,3 +18,4 @@ pub mod modules;
 pub mod serial;
 pub mod sync;
 pub mod time;
+pub mod uefi;

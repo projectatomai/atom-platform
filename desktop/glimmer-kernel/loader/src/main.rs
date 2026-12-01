@@ -352,6 +352,14 @@ pub extern "efiapi" fn efi_main(image: efi::Handle, st: *mut efi::SystemTable) -
             _ => t.map2m(r.base, r.pages * 4096, 0),
         }
     }
+    // Firmware runtime code and data (left out of the merged map as Reserved).
+    for i in 0..size / dsize {
+        let d = unsafe { *(map_buf.add(i * dsize) as *const efi::MemoryDescriptor) };
+        if d.attr & efi::MEMORY_RUNTIME != 0 {
+            let cache = if d.ty == 11 || d.ty == 12 { PWT | PCD } else { 0 };
+            t.map2m(d.phys, d.pages * 4096, cache);
+        }
+    }
     if info.has_framebuffer == 1 {
         t.map2m(info.framebuffer.base, info.framebuffer.size, PWT); // PAT 1 = WC
     }
@@ -363,6 +371,23 @@ pub extern "efiapi" fn efi_main(image: efi::Handle, st: *mut efi::SystemTable) -
         for i in 0..255 {
             *t.pml4.add(256 + i) = *t.pml4.add(i);
         }
+    }
+    // Move firmware runtime services to the direct map. Must happen after
+    // ExitBootServices and before we switch page tables (firmware still
+    // runs identity-mapped during this call).
+    for i in 0..size / dsize {
+        let d = unsafe { &mut *(map_buf.add(i * dsize) as *mut efi::MemoryDescriptor) };
+        if d.attr & efi::MEMORY_RUNTIME != 0 {
+            d.virt = d.phys + PHYS_OFFSET;
+        }
+    }
+    let rt_phys = unsafe { (*st).runtime_services } as *const efi::RuntimeServices;
+    let svam = unsafe { (*rt_phys).set_virtual_address_map };
+    if svam(size, dsize, 1, map_buf) == efi::SUCCESS {
+        info.runtime_services = unsafe { (*st).runtime_services } as u64;
+        log("runtime services at", Some(info.runtime_services));
+    } else {
+        log("SetVirtualAddressMap failed; no runtime services", None);
     }
     info.pml4 = t.pml4 as u64;
     info.stack_top = stack + (STACK_PAGES * 4096) as u64 + PHYS_OFFSET;
