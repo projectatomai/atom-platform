@@ -34,7 +34,7 @@
 pub mod bindings;
 
 mod client;
-mod lock;
+pub(crate) mod lock;
 pub mod os;
 mod rm;
 mod timer;

@@ -10,6 +10,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
+use crate::kms;
 
 /// Glimmer's side of a GPU (Linux: `nv_linux_state_t`). `nv_state_t.os_state`
 /// points here.
@@ -24,6 +25,8 @@ pub struct Gpu {
     pub bh_pending: AtomicBool,
     pub bh_unlocked_pending: AtomicBool,
     pub started: bool,
+    /// Open references (Linux `nvl->usage_count`): files and kernel clients.
+    pub users: AtomicU32,
 }
 
 unsafe impl Send for Gpu {}
@@ -184,6 +187,7 @@ pub fn probe(a: PciAddr) -> Result<&'static mut Gpu, ProbeError> {
             bh_pending: AtomicBool::new(false),
             bh_unlocked_pending: AtomicBool::new(false),
             started: false,
+            users: AtomicU32::new(0),
         }));
         (*(dma_dev as *mut DmaDev)).gpu = gpu as *mut Gpu;
         let n = &mut *nv;
@@ -251,7 +255,66 @@ pub fn probe(a: PciAddr) -> Result<&'static mut Gpu, ProbeError> {
             a.segment, a.bus, a.device, a.function, id as u16, id >> 16,
             n.bars[0].cpu_address, n.bars[0].size >> 20, n.bars[1].cpu_address, n.bars[1].size >> 20
         );
+        kms::register_gpu(kms::Gpu {
+            gpu_id: n.gpu_id,
+            pci: a,
+            os_device: gp as *mut c_void,
+            is_soc_display: false,
+            open: dev_get,
+            close: dev_put,
+        });
         Ok(&mut *gp)
+    }
+}
+
+// ------------------------------------------------------- opening a device
+
+/// Linux `nv_open_device`: start the GPU on first use, then count the user.
+/// Glimmer keeps a started GPU running when the last user leaves (as Linux
+/// does in persistence mode), so `close_device` only drops the count.
+pub fn open_device(gpu: &'static mut Gpu) -> Result<(), ProbeError> {
+    let nv = gpu.nv;
+    if unsafe { (*nv).flags } & NV_FLAG_EXCLUDE as i32 != 0 {
+        return Err(ProbeError::NotSupported);
+    }
+    let gp = gpu as *mut Gpu;
+    if !unsafe { (*gp).started } {
+        start(unsafe { &mut *gp })?;
+    } else if unsafe { rm_is_device_sequestered(core::ptr::null_mut(), nv) } != 0 {
+        return Err(ProbeError::NotSupported);
+    }
+    unsafe { (*gp).users.fetch_add(1, AcqRel) };
+    Ok(())
+}
+
+pub fn close_device(gpu: &Gpu) {
+    let _ = gpu.users.try_update(AcqRel, Acquire, |u| u.checked_sub(1));
+}
+
+pub fn by_gpu_id(gpu_id: u32) -> Option<&'static mut Gpu> {
+    let g = gpus_mut().iter_mut().find(|g| unsafe { (*g.nv).gpu_id } == gpu_id)?;
+    Some(unsafe { &mut *(*g as *mut Gpu) })
+}
+
+/// Linux `nvidia_dev_get`: a kernel client (the display core) opens a GPU.
+pub unsafe fn dev_get(gpu_id: u32, reset_aware: bool) -> bool {
+    let Some(gpu) = by_gpu_id(gpu_id) else { return false };
+    let nv = gpu.nv;
+    if open_device(gpu).is_err() {
+        return false;
+    }
+    if !reset_aware {
+        unsafe { rm_set_external_kernel_client_count(core::ptr::null_mut(), nv, 1) };
+    }
+    true
+}
+
+/// Linux `nvidia_dev_put`.
+pub unsafe fn dev_put(gpu_id: u32, reset_aware: bool) {
+    let Some(gpu) = by_gpu_id(gpu_id) else { return };
+    close_device(gpu);
+    if !reset_aware {
+        unsafe { rm_set_external_kernel_client_count(core::ptr::null_mut(), gpu.nv, 0) };
     }
 }
 

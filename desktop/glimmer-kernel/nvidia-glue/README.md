@@ -20,7 +20,7 @@ Pinned release: **620.70.06** ([`NVIDIA_VERSION`](NVIDIA_VERSION)). It must matc
 - `src/os/` implements the RM's `os_*` interface (heap, locks, time, PCI, registry, work queue).
 - `src/nv/` implements `nv_*` (per-GPU state, memory, DMA, firmware, ACPI).
 - `src/kms/` implements `nvkms_*` for the display core.
-- `src/driver.rs` is the boot sequence (Linux's `nv.c`/`nv-pci.c`), `src/rmapi.rs` the RM API for kernel clients (display, CUDA's ioctl layer).
+- `src/driver.rs` is the boot sequence (Linux's `nv.c`/`nv-pci.c`), `src/rmapi.rs` the RM API that /dev/nvidiactl and /dev/nvidiaN give processes on Linux (`RmFile::open`, `rm_ioctl`, `rm_mmap_info`, events), for the Linux ABI layer and CUDA.
 - `src/unimplemented.rs` is generated: a typed placeholder for every import not written yet. Each logs its name once and fails safely, so the cores always link and the log says what to write next.
 - Variadic C functions (`nv_printf`, `os_snprintf`, ...) use a small assembly trampoline (`src/varargs.rs`) and our own printf (`src/fmt.rs`), so everything builds on stable Rust.
 
@@ -33,6 +33,8 @@ Pinned release: **620.70.06** ([`NVIDIA_VERSION`](NVIDIA_VERSION)). It must matc
 | RM core starts (`rm_init_rm`) on the glue | done, in the hosted test (20 ms) |
 | GPU probe and start path (`nv_state_t`, BARs, MSI, sysmem, DMA, firmware, `rm_init_adapter`) | written, needs the real GPU |
 | Display core loads (`nvKmsModuleLoad`) on the glue | done, in the hosted test: every `nvkms_*` written |
+| RM API for processes (open, ioctl, mmap plan, events) | done, in the hosted test: version check, root client alloc and free |
+| Kernel boots with the cores linked (`NVIDIA_CORE_DIR`) | done, in QEMU: `resource manager started` |
 | NVKMS modeset on a GPU | after GSP |
 
 ## Display core (KMS)

@@ -7,20 +7,8 @@ use crate::bindings::*;
 use crate::status::*;
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_acquire_file_va(_: *mut nv_file_private_t, _: NvBool) -> *mut *mut nv_alloc_mapping_list_node_t {
-    crate::log::unimplemented("nv_acquire_file_va");
-    core::ptr::null_mut()
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_alias_pages(_: *mut nv_state_t, _: NvU32, _: NvU64, _: NvU32, _: NvU32, _: NvU64, _: *mut NvU64, _: NvBool, _: *mut *mut ::core::ffi::c_void) -> NV_STATUS {
     crate::log::unimplemented("nv_alias_pages");
-    NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_alloc_user_mapping(_: *mut nv_state_t, _: *mut ::core::ffi::c_void, _: NvU64, _: NvU32, _: NvU64, _: NvU32, _: *mut NvU64, _: *mut *mut ::core::ffi::c_void) -> NV_STATUS {
-    crate::log::unimplemented("nv_alloc_user_mapping");
     NV_ERR_NOT_SUPPORTED
 }
 
@@ -109,12 +97,6 @@ pub unsafe extern "C" fn nv_enable_clk(_: *mut nv_state_t, _: TEGRASOC_WHICH_CLK
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_free_user_mapping(_: *mut nv_state_t, _: *mut ::core::ffi::c_void, _: NvU64, _: *mut ::core::ffi::c_void) {
-    crate::log::unimplemented("nv_free_user_mapping");
-    
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_get_current_irq_type(_: *mut nv_state_t) -> nv_soc_irq_type_t {
     crate::log::unimplemented("nv_get_current_irq_type");
     0 as _
@@ -127,18 +109,6 @@ pub unsafe extern "C" fn nv_get_disp_smmu_stream_ids(_: *mut nv_state_t, _: *mut
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_get_event(_: *mut nv_file_private_t, _: *mut nv_event_t, _: *mut NvU32) -> NvS32 {
-    crate::log::unimplemented("nv_get_event");
-    0 as _
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_get_file_private(_: NvS32, _: *mut *mut ::core::ffi::c_void) -> *mut nv_file_private_t {
-    crate::log::unimplemented("nv_get_file_private");
-    core::ptr::null_mut()
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_get_max_freq(_: *mut nv_state_t, _: TEGRASOC_WHICH_CLK, _: *mut NvU32) -> NV_STATUS {
     crate::log::unimplemented("nv_get_max_freq");
     NV_ERR_NOT_SUPPORTED
@@ -148,12 +118,6 @@ pub unsafe extern "C" fn nv_get_max_freq(_: *mut nv_state_t, _: TEGRASOC_WHICH_C
 pub unsafe extern "C" fn nv_get_num_dpaux_instances(_: *mut nv_state_t, _: *mut NvU32) -> NV_STATUS {
     crate::log::unimplemented("nv_get_num_dpaux_instances");
     NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_get_state_ptr_from_nvfp(_: *mut nv_file_private_t) -> *mut nv_state_t {
-    crate::log::unimplemented("nv_get_state_ptr_from_nvfp");
-    core::ptr::null_mut()
 }
 
 #[unsafe(no_mangle)]
@@ -223,18 +187,6 @@ pub unsafe extern "C" fn nv_pci_tegra_pm_init(_: *mut nv_state_t) -> NvBool {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_post_event(_: *mut nv_event_t, _: NvHandle, _: NvU32, _: NvU32, _: NvU16, _: NvBool) {
-    crate::log::unimplemented("nv_post_event");
-    
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_put_file_private(_: *mut ::core::ffi::c_void) {
-    crate::log::unimplemented("nv_put_file_private");
-    
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_register_peer_io_mem(_: *mut nv_state_t, _: *mut NvU64, _: NvU64, _: *mut *mut ::core::ffi::c_void) -> NV_STATUS {
     crate::log::unimplemented("nv_register_peer_io_mem");
     NV_ERR_NOT_SUPPORTED
@@ -250,12 +202,6 @@ pub unsafe extern "C" fn nv_register_sgt(_: *mut nv_state_t, _: *mut NvU64, _: N
 pub unsafe extern "C" fn nv_register_user_pages(_: *mut nv_state_t, _: NvU64, _: *mut NvU64, _: *mut ::core::ffi::c_void, _: *mut *mut ::core::ffi::c_void, _: NvBool) -> NV_STATUS {
     crate::log::unimplemented("nv_register_user_pages");
     NV_ERR_NOT_SUPPORTED
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn nv_release_file_va(_: *mut nv_file_private_t, _: NvBool) {
-    crate::log::unimplemented("nv_release_file_va");
-    
 }
 
 #[unsafe(no_mangle)]
