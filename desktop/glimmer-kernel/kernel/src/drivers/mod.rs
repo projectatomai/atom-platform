@@ -7,6 +7,7 @@ pub mod hal;
 pub mod input;
 pub mod nvidia;
 pub mod smp;
+pub mod storage;
 pub mod update;
 pub mod usb;
 pub mod watchdog;
@@ -30,6 +31,7 @@ pub fn init(info: &BootInfo, devices: &[Device]) {
     smp::self_test();
     status([update::init(info)]);
     status(usb::init(devices));
+    status(storage::init(devices));
     // Armed last: from here on the polling loop must keep it fed.
     status([watchdog::init(devices, 40)]);
 }
