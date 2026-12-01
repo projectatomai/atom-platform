@@ -1,0 +1,1 @@
+/home/user/atom-platform/desktop/glimmer-kernel/ab-boot/target/x86_64-unknown-uefi/release/glimmer-ab-boot.efi: /home/user/atom-platform/desktop/glimmer-kernel/ab-boot/src/main.rs /home/user/atom-platform/desktop/glimmer-kernel/ab-boot/src/state.rs

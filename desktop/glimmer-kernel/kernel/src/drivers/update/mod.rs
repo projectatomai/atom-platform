@@ -22,79 +22,27 @@ use crate::log;
 use alloc::format;
 use alloc::string::String;
 use boot_abi::BootInfo;
-use core::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 pub use state::State;
 
 /// How long a trial kernel must run healthy before it is blessed.
 pub const HEALTHY_MS: u64 = 15_000;
 
-#[repr(C)]
-struct Guid(u32, u16, u16, [u8; 8]);
-const VENDOR: Guid = Guid(state::VENDOR_GUID.0, state::VENDOR_GUID.1, state::VENDOR_GUID.2, state::VENDOR_GUID.3);
+use crate::kapi::uefi;
 
-#[repr(C)]
-struct Header {
-    signature: u64,
-    revision: u32,
-    header_size: u32,
-    crc32: u32,
-    reserved: u32,
-}
+const VENDOR: uefi::Guid =
+    uefi::Guid(state::VENDOR_GUID.0, state::VENDOR_GUID.1, state::VENDOR_GUID.2, state::VENDOR_GUID.3);
 
-#[repr(C)]
-struct Runtime {
-    hdr: Header,
-    _time: [usize; 4],
-    _virt: [usize; 2],
-    get_variable: extern "efiapi" fn(*const u16, *const Guid, *mut u32, *mut usize, *mut u8) -> usize,
-    _next: usize,
-    set_variable: extern "efiapi" fn(*const u16, *const Guid, u32, usize, *const u8) -> usize,
-    _mono: usize,
-    reset_system: extern "efiapi" fn(u32, usize, usize, *const u8) -> !,
-}
-
-static RT: AtomicU64 = AtomicU64::new(0);
 static SLOT: AtomicU8 = AtomicU8::new(state::NONE);
 static TRIAL: AtomicBool = AtomicBool::new(false);
 static DONE: AtomicBool = AtomicBool::new(false);
-static RT_LOCK: hal::Spin<()> = hal::Spin::new(());
-
-/// Virtual address of the UEFI runtime services table, if the loader
-/// passed one (it must have called SetVirtualAddressMap into the direct map).
-fn runtime_ptr(_info: &BootInfo) -> u64 {
-    // TODO(loader): BootInfo.runtime_services once the loader provides it.
-    0
-}
-
-fn rt() -> Option<&'static Runtime> {
-    let p = RT.load(Ordering::Relaxed);
-    if p == 0 { None } else { Some(unsafe { &*(p as *const Runtime) }) }
-}
-
-fn ucs2(s: &str) -> [u16; 32] {
-    let mut b = [0u16; 32];
-    for (i, c) in s.chars().take(31).enumerate() {
-        b[i] = c as u16;
-    }
-    b
-}
 
 fn get(name: &str, buf: &mut [u8]) -> Option<usize> {
-    let rt = rt()?;
-    let n = ucs2(name);
-    let mut size = buf.len();
-    let mut attr = 0u32;
-    let _g = RT_LOCK.lock();
-    let s = (rt.get_variable)(n.as_ptr(), &VENDOR, &mut attr, &mut size, buf.as_mut_ptr());
-    if s == 0 { Some(size) } else { None }
+    uefi::get_variable(name, &VENDOR, buf).map(|(n, _)| n)
 }
 
 fn set_state(s: &State) -> bool {
-    let Some(rt) = rt() else { return false };
-    let n = ucs2(state::STATE_VAR);
-    let b = s.encode();
-    let _g = RT_LOCK.lock();
-    (rt.set_variable)(n.as_ptr(), &VENDOR, state::NV_ATTR, b.len(), b.as_ptr()) == 0
+    uefi::set_variable(state::STATE_VAR, &VENDOR, state::NV_ATTR, &s.encode()) == 0
 }
 
 /// Read the persistent A/B state (default if unreadable).
@@ -107,9 +55,9 @@ pub fn read_state() -> State {
 }
 
 pub fn init(info: &BootInfo) -> String {
-    RT.store(runtime_ptr(info), Ordering::Relaxed);
-    if rt().is_none() {
-        log!("update: no UEFI runtime services from the loader; A/B state read-only off");
+    let _ = info;
+    if !uefi::available() {
+        log!("update: no UEFI runtime services from the loader; A/B updates off");
         DONE.store(true, Ordering::Relaxed);
         return String::from("Updates: A/B chooser state unavailable (loader passes no runtime services yet)");
     }
@@ -146,6 +94,9 @@ pub fn init(info: &BootInfo) -> String {
 
 /// Called from the drivers' polling loop.
 pub fn poll() {
+    if !TEST_STAGED.load(Ordering::Relaxed) && SLOT.load(Ordering::Relaxed) != state::NONE {
+        test_stage();
+    }
     if DONE.load(Ordering::Relaxed) {
         return;
     }
@@ -170,6 +121,24 @@ pub fn poll() {
         log!("update: could not save the blessing for slot {}", state::slot_name(slot));
     }
 }
+
+/// Test builds only (GLIMMER_TEST_STAGE set at build time): a healthy slot A
+/// with no update history stages slot B once and reboots into it.
+fn test_stage() {
+    if option_env!("GLIMMER_TEST_STAGE").is_none() || hal::now_ms() < 3_000 {
+        return;
+    }
+    TEST_STAGED.store(true, Ordering::Relaxed);
+    let s = read_state();
+    if SLOT.load(Ordering::Relaxed) == 0 && s.trial == state::NONE && s.last_failed == state::NONE && s.good == 0 {
+        log!("update: TEST: staging slot B and rebooting");
+        if stage_other() {
+            reboot();
+        }
+    }
+}
+
+static TEST_STAGED: AtomicBool = AtomicBool::new(false);
 
 /// The slot that is not running now: where a new image is written.
 pub fn other_slot() -> u8 {
@@ -197,10 +166,5 @@ pub fn slot_path(slot: u8) -> &'static str {
 
 /// Reboot through the firmware (cold reset).
 pub fn reboot() -> ! {
-    if let Some(rt) = rt() {
-        (rt.reset_system)(0, 0, 0, core::ptr::null());
-    }
-    // Fallback: keyboard-controller reset, then triple fault.
-    unsafe { core::arch::asm!("out dx, al", in("dx") 0x64u16, in("al") 0xfeu8) };
-    crate::arch::halt_forever()
+    uefi::reset(0)
 }

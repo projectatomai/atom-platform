@@ -107,21 +107,6 @@ struct LoadedImage {
 
 // ------------------------------------------------------------ output
 
-fn serial_put(b: u8) {
-    unsafe {
-        let mut spins = 0;
-        loop {
-            let s: u8;
-            core::arch::asm!("in al, dx", out("al") s, in("dx") 0x3fdu16, options(nostack));
-            if s & 0x20 != 0 || spins > 100_000 {
-                break;
-            }
-            spins += 1;
-        }
-        core::arch::asm!("out dx, al", in("dx") 0x3f8u16, in("al") b, options(nostack));
-    }
-}
-
 struct Out(*mut SystemTable);
 
 impl core::fmt::Write for Out {
@@ -130,12 +115,8 @@ impl core::fmt::Write for Out {
         let mut n = 0;
         for c in s.chars() {
             if c == '\n' {
-                serial_put(b'\r');
                 buf[n] = '\r' as u16;
                 n += 1;
-            }
-            if c.is_ascii() {
-                serial_put(c as u8);
             }
             buf[n] = c as u16;
             n += 1;
