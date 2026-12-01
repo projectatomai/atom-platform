@@ -71,6 +71,46 @@ pub fn interrupts_enabled() -> bool {
 pub fn wait() {
     unsafe { asm!("sti; hlt", options(nomem, nostack)) }
 }
+/// After a fatal error: keep this CPU still for a few seconds (the other
+/// CPUs keep running, so the boot-log writer can save the log to disk),
+/// then restart the machine. On Gojira a one-time boot entry then falls
+/// back to the previous system. Uses the chipset reset, not firmware.
+pub fn fatal_restart() -> ! {
+    interrupts_off();
+    let hz = crate::kapi::time::tsc_hz().max(1_000_000);
+    let end = rdtsc() + 8 * hz;
+    while rdtsc() < end {
+        core::hint::spin_loop();
+    }
+    restart()
+}
+
+/// Restart now: PCI reset control (0xCF9), then the keyboard controller,
+/// then a triple fault.
+pub fn restart() -> ! {
+    unsafe {
+        interrupts_off();
+        outb(0xcf9, 0x02);
+        outb(0xcf9, 0x06); // full reset
+        for _ in 0..1_000_000 {
+            core::hint::spin_loop();
+        }
+        for _ in 0..10_000 {
+            if inb(0x64) & 2 == 0 {
+                break;
+            }
+        }
+        outb(0x64, 0xfe);
+        for _ in 0..1_000_000 {
+            core::hint::spin_loop();
+        }
+        // Empty IDT + exception = triple fault.
+        let d = Dtr { limit: 0, base: 0 };
+        asm!("lidt [{}]", "int3", in(reg) &d);
+    }
+    halt_forever()
+}
+
 pub fn halt_forever() -> ! {
     loop {
         unsafe { asm!("cli; hlt", options(nomem, nostack)) }

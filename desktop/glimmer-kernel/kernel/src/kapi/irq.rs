@@ -59,7 +59,8 @@ pub extern "C" fn dispatch(f: &mut Frame) {
             "FATAL {} (vector {}) error {:#x} at rip {:#x} cr2 {:#x} rsp {:#x}",
             NAMES[v], v, f.error, f.rip, arch::cr2(), f.rsp
         );
-        arch::halt_forever();
+        crate::log!("restarting in 8 seconds");
+        arch::fatal_restart();
     }
     if v == apic::SPURIOUS as usize {
         return;

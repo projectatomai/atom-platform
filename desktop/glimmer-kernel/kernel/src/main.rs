@@ -110,6 +110,7 @@ pub extern "sysv64" fn _start(info: &'static BootInfo) -> ! {
     irq_self_test();
     sched::init();
     kapi::work::init();
+    kapi::work::after(BOOT_DEADLINE_S * 1_000_000_000, boot_deadline, 0);
     sched_self_test();
     proc::init_clock();
     drivers::init(info, &devices); // also starts the other CPUs
@@ -145,6 +146,10 @@ pub extern "sysv64" fn _start(info: &'static BootInfo) -> ! {
         log!("screen drawn");
     }
     log!("glimmer-kernel: boot complete");
+    BOOTED.store(true, core::sync::atomic::Ordering::Release);
+    if kapi::modules::get("test/panic").is_some() {
+        panic!("test panic requested by the test/panic module");
+    }
     sched::idle(drivers::poll)
 }
 
@@ -239,12 +244,26 @@ fn sched_self_test() {
     );
 }
 
+static BOOTED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+const BOOT_DEADLINE_S: u64 = 180;
+
+/// If start-up stalls (a driver waiting forever, with interrupts still on),
+/// restart so the machine falls back to its previous system.
+fn boot_deadline(_: usize) {
+    if !BOOTED.load(core::sync::atomic::Ordering::Acquire) {
+        log!("boot did not complete within {} s; restarting", BOOT_DEADLINE_S);
+        sched::sleep_ms(6000); // one more log save
+        arch::restart();
+    }
+}
+
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     arch::interrupts_off();
     unsafe { kapi::serial::LOG_LOCK.force_unlock() };
     log!("PANIC: {}", info);
-    arch::halt_forever()
+    log!("restarting in 8 seconds");
+    arch::fatal_restart()
 }
 
 /// Every CPU runs scheduler threads: 2 spinning threads per CPU, each
