@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Boot the Glimmer kernel in QEMU with OVMF UEFI firmware.
+#   tools/run-vm.sh OUT_DIR [secure]
+# Writes OUT_DIR/serial.log and OUT_DIR/screen.png. With "secure", the kernel
+# is signed with OVMF's snakeoil test key and booted with Secure Boot enforcing.
+set -euo pipefail
+here="$(cd "$(dirname "$0")/.." && pwd)"
+out="$(mkdir -p "$1" && cd "$1" && pwd)"
+mode="${2:-plain}"
+secs="${SECS:-25}"
+cargo build --release --manifest-path "$here/Cargo.toml" >&2
+efi="$here/target/x86_64-unknown-uefi/release/glimmer-kernel.efi"
+rm -rf "$out/esp" && mkdir -p "$out/esp/EFI/BOOT"
+if [ "$mode" = unsigned-secure ]; then
+  cp "$efi" "$out/esp/EFI/BOOT/BOOTX64.EFI"
+  code=/usr/share/OVMF/OVMF_CODE_4M.snakeoil.fd; vars=/usr/share/OVMF/OVMF_VARS_4M.snakeoil.fd
+elif [ "$mode" = secure ]; then
+  # Debian ships the snakeoil test key encrypted with the passphrase "snakeoil".
+  openssl pkey -in /usr/share/ovmf/PkKek-1-snakeoil.key -passin pass:snakeoil -out "$out/sb.key"
+  sbsign --key "$out/sb.key" --cert /usr/share/ovmf/PkKek-1-snakeoil.pem \
+    --output "$out/esp/EFI/BOOT/BOOTX64.EFI" "$efi" >&2
+  code=/usr/share/OVMF/OVMF_CODE_4M.snakeoil.fd; vars=/usr/share/OVMF/OVMF_VARS_4M.snakeoil.fd
+else
+  cp "$efi" "$out/esp/EFI/BOOT/BOOTX64.EFI"
+  code=/usr/share/OVMF/OVMF_CODE_4M.fd; vars=/usr/share/OVMF/OVMF_VARS_4M.fd
+fi
+cp "$vars" "$out/vars.fd"
+rm -f "$out/serial.log" "$out/mon.sock"
+accel=tcg; [ -w /dev/kvm ] && accel=kvm
+qemu-system-x86_64 -machine q35,accel=$accel,smm=on -cpu max -m 2G -smp 2 \
+  -global driver=cfi.pflash01,property=secure,value=on \
+  -drive if=pflash,format=raw,readonly=on,file="$code" \
+  -drive if=pflash,format=raw,file="$out/vars.fd" \
+  -drive format=raw,file=fat:rw:"$out/esp" \
+  -device nvme,serial=GLIMMERTEST,drive=nv -drive if=none,id=nv,format=raw,file=/dev/null \
+  -device qemu-xhci -device usb-kbd \
+  -vga std -display none -serial file:"$out/serial.log" \
+  -monitor unix:"$out/mon.sock",server,nowait -no-reboot &
+qpid=$!
+for _ in $(seq "$secs"); do
+  sleep 1
+  grep -q "boot complete\|PANIC\|TRAP" "$out/serial.log" 2>/dev/null && break
+done
+sleep 2
+python3 - "$out" <<'PY'
+import socket, sys, time
+out = sys.argv[1]
+s = socket.socket(socket.AF_UNIX); s.connect(f"{out}/mon.sock")
+s.recv(4096); s.send(f"screendump {out}/screen.ppm\n".encode()); time.sleep(2)
+s.send(b"quit\n"); time.sleep(0.5)
+from PIL import Image
+Image.open(f"{out}/screen.ppm").save(f"{out}/screen.png")
+PY
+wait $qpid 2>/dev/null || true
+cat "$out/serial.log"

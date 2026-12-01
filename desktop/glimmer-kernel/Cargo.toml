@@ -1,0 +1,18 @@
+[package]
+name = "glimmer-kernel"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Glimmer's own kernel: UEFI-booted, x86-64, no Linux."
+
+[dependencies]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+debug = false
+lto = true
+codegen-units = 1

@@ -6,3 +6,4 @@ export PYTHONDONTWRITEBYTECODE=1
 (cd platform/sync && python3 -m unittest -v && python3 demo.py)
 (cd linux/glimmer && python3 -m unittest -v)
 (cd platform/wallet && python3 -m unittest -v)
+(cd desktop/glimmer-kernel && cargo build --release --quiet)

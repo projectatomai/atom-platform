@@ -1,0 +1,83 @@
+//! First contact with an NVIDIA GPU from our own kernel: find it on PCI,
+//! map BAR0 and read identification registers. Read-only; nothing here
+//! changes GPU state except enabling PCI memory decoding.
+
+use crate::arch::{Cache, Paging};
+use crate::pci::Device;
+use alloc::format;
+use alloc::string::String;
+
+pub struct Gpu {
+    pub dev: Device,
+    pub bar0: u64,
+    pub boot0: u32,
+    pub boot42: u32,
+    pub chipset: u16,
+    pub vram_mib: u32,
+    pub link: (u8, u8), // PCIe generation, lanes
+}
+
+fn rd(bar0: u64, off: u64) -> u32 {
+    unsafe { core::ptr::read_volatile((bar0 + off) as *const u32) }
+}
+
+pub fn chip_name(chipset: u16) -> String {
+    let fam = match chipset & 0x1f0 {
+        0x140 => "Volta GV1",
+        0x160 => "Turing TU1",
+        0x170 => "Ampere GA1",
+        0x180 => "Hopper GH1",
+        0x190 => "Ada AD1",
+        0x1a0 => "Blackwell GB1",
+        0x1b0 => "Blackwell GB2",
+        _ => return format!("unknown chipset {:#x}", chipset),
+    };
+    format!("{}{:02x}", fam, chipset & 0xf)
+}
+
+pub fn product(device: u16) -> &'static str {
+    match device {
+        0x2684 => "GeForce RTX 4090",
+        0x2685 => "GeForce RTX 4090 D",
+        0x2704 => "GeForce RTX 4080",
+        0x2782 => "GeForce RTX 4070 Ti",
+        0x2b85 => "GeForce RTX 5090",
+        0x2204 => "GeForce RTX 3090",
+        _ => "",
+    }
+}
+
+fn pcie_link(d: &Device) -> (u8, u8) {
+    let mut p = (d.read32(0x34) & 0xfc) as u16;
+    let mut guard = 0;
+    while p != 0 && guard < 48 {
+        let h = d.read32(p);
+        if h & 0xff == 0x10 {
+            let st = d.read16(p + 0x12);
+            return ((st & 0xf) as u8, (st >> 4 & 0x3f) as u8);
+        }
+        p = (h >> 8 & 0xfc) as u16;
+        guard += 1;
+    }
+    (0, 0)
+}
+
+pub fn probe(dev: &Device, paging: &mut Paging) -> Option<Gpu> {
+    if dev.vendor != 0x10de || dev.class != 0x03 {
+        return None;
+    }
+    let bar0 = dev.bar(0);
+    if bar0 == 0 {
+        return None;
+    }
+    dev.enable();
+    paging.map(bar0, 16 << 20, Cache::Uncached);
+    unsafe { crate::arch::flush_tlb() };
+    let boot0 = rd(bar0, 0x0);
+    let boot42 = rd(bar0, 0xa00);
+    // Turing and later report the chipset in BOOT_42; older chips in BOOT_0.
+    let chipset = if boot42 != 0 && boot42 != 0xffff_ffff { (boot42 >> 20 & 0x1ff) as u16 } else { (boot0 >> 20 & 0x1ff) as u16 };
+    // NV_USABLE_FB_SIZE_IN_MB, valid from GA102 on (what nouveau reads too).
+    let vram_mib = if chipset >= 0x172 { rd(bar0, 0x1183a4) } else { 0 };
+    Some(Gpu { dev: *dev, bar0, boot0, boot42, chipset, vram_mib, link: pcie_link(dev) })
+}
