@@ -163,6 +163,13 @@ impl PushBuf {
         self.incr(subc, NVC6C0_INVALIDATE_SHADER_CACHES_NO_WFI, &[v])
     }
 
+    /// Compute: stall the compute engine until every launched grid has
+    /// finished. Host semaphore WFI alone does not wait for grids, so the
+    /// fence after a launch needs this first.
+    pub fn compute_wfi(&mut self, subc: u32) -> &mut Self {
+        self.incr(subc, NVC6C0_WAIT_FOR_IDLE, &[0])
+    }
+
     /// Compute: launch the QMD at GPU VA `qmd_addr` (256-byte aligned).
     pub fn launch_qmd(&mut self, subc: u32, qmd_addr: u64) -> &mut Self {
         assert!(qmd_addr & 0xff == 0, "QMD must be 256-byte aligned");

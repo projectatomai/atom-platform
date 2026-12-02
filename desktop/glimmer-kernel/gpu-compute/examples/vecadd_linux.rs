@@ -109,6 +109,29 @@ fn run() -> gpu_compute::Result<()> {
     let bad = (0..n as usize).filter(|&k| c[k] != a[k] + b[k]).count();
     println!("vecadd n={n}: {} mismatches, launch+wait {:?}", bad, dt);
     if bad != 0 {
+        // Diagnose: which elements are right, and does waiting longer fix it
+        // (fence fired early) or not (only part of the grid ran)?
+        let ok_ranges = |c: &[f32]| {
+            let mut r: Vec<(usize, usize)> = Vec::new();
+            for k in 0..n as usize {
+                if c[k] == a[k] + b[k] {
+                    match r.last_mut() {
+                        Some(x) if x.1 == k => x.1 = k + 1,
+                        _ => r.push((k, k + 1)),
+                    }
+                }
+            }
+            r
+        };
+        let r = ok_ranges(&c);
+        println!("vecadd correct ranges (first 8 of {}): {:?}", r.len(), &r[..r.len().min(8)]);
+        println!("vecadd c[0..4]={:?} c[256..260]={:?} c[n-4..]={:?}", &c[0..4], &c[256..260], &c[n as usize - 4..]);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let mut out2 = vec![0u8; bytes as usize];
+        gpu.download(&dc, 0, &mut out2)?;
+        let c2 = bytes_to_f32s(&out2);
+        let bad2 = (0..n as usize).filter(|&k| c2[k] != a[k] + b[k]).count();
+        println!("vecadd after 200 ms re-read: {bad2} mismatches (fence {})", gpu.fence_completed());
         return Err(gpu_compute::Error::Launch("vecadd produced wrong results"));
     }
 

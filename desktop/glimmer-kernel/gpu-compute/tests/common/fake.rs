@@ -145,6 +145,10 @@ pub struct State {
     pub launches: Vec<LaunchRecord>,
     pub copies: usize,
     pub sem_releases: usize,
+    /// Grids handed to the compute engine but not yet run. Like the real GPU,
+    /// they finish asynchronously: here, only at a compute WAIT_FOR_IDLE, so a
+    /// fence released before that observes unfinished output.
+    pub pending_grids: Vec<(usize, u32, u64)>,
     pub kernels: Vec<SoftKernel>,
     pub version: String,
     /// Golden table of the release this fake RM pretends to be.
@@ -187,6 +191,7 @@ impl FakeRm {
                 launches: Vec::new(),
                 copies: 0,
                 sem_releases: 0,
+                pending_grids: Vec::new(),
                 kernels: Vec::new(),
                 version: version.into(),
                 abi_table: Golden::for_version(version),
@@ -972,7 +977,16 @@ fn method(s: &mut State, g: &Golden, ci: usize, subc: u32, m: u32, data: u32) ->
                 return Err(format!("PCAS action {data:#x}"));
             }
             let qmd_va = (reg(s, subc, "NVC6C0_SEND_PCAS_A") as u64) << 8;
-            launch(s, g, ci, subc, qmd_va)
+            s.pending_grids.push((ci, subc, qmd_va));
+            Ok(())
+        }
+        ADA_COMPUTE_A if m == c("NVC6C0_WAIT_FOR_IDLE") => {
+            let mine: Vec<_> = s.pending_grids.iter().copied().filter(|p| p.0 == ci).collect();
+            s.pending_grids.retain(|p| p.0 != ci);
+            for (pci, psubc, qmd_va) in mine {
+                launch(s, g, pci, psubc, qmd_va)?;
+            }
+            Ok(())
         }
         AMPERE_DMA_COPY_B | ADA_COMPUTE_A => Ok(()), // state methods: recorded above
         other => Err(format!("class {other:#x} not emulated")),

@@ -617,7 +617,7 @@ impl<B: RmBackend> Gpu<B> {
         self.launch_arena.write((off + QMD_SIZE_BYTES as u64) as usize, &cbuf0)?;
         fence(Ordering::SeqCst);
         let mut pb = PushBuf::new();
-        pb.invalidate_shader_caches(SUBC_COMPUTE).launch_qmd(SUBC_COMPUTE, qmd_va);
+        pb.invalidate_shader_caches(SUBC_COMPUTE).launch_qmd(SUBC_COMPUTE, qmd_va).compute_wfi(SUBC_COMPUTE);
         self.submit(Engine::Compute, &pb)
     }
 
