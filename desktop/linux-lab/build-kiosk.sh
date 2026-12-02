@@ -63,6 +63,8 @@ ln -s /init "$root/usr/libexec/glimmer-maint"
 ln -sfn /init "$root/usr/bin/sh"  # keymap-only shim, not a shell
 install -m 644 "$repo/linux/glimmer/app.py" "$repo/linux/glimmer/library.py" "$root/opt/glimmer/"
 install -m 644 "$work/public-library.json" "$root/usr/share/glimmer/public-library.json"
+# Optional one-shot GPU compute probe (static binary; run by PID 1's gpucheck service).
+if [[ -f "$work/vecadd_linux" ]]; then install -m 755 "$work/vecadd_linux" "$root/usr/libexec/vecadd_linux"; fi
 
 # Accounts: none for people. uid 1000 runs the screen, uid 1001 is SSH maintenance only.
 cat > "$root/etc/passwd" <<'EOF'
@@ -70,6 +72,7 @@ root:x:0:0:root:/root:/usr/sbin/nologin
 glimmer:x:1000:1000:Glimmer session:/run/glimmer/home:/usr/sbin/nologin
 maint:x:1001:1001:Glimmer maintenance:/home/maint:/usr/libexec/glimmer-maint
 updater:x:1002:1002:Glimmer release updater:/nonexistent:/usr/sbin/nologin
+gpuprobe:x:1005:1004:Glimmer GPU probe:/nonexistent:/usr/sbin/nologin
 EOF
 printf 'root:x:0:\ntty:x:5:\nglimmer:x:1000:\nmaint:x:1001:\nupdater:x:1002:\ngpu:x:1004:maint,glimmer\n' > "$root/etc/group"
 # Trust root for app updates: the release controller's public key, inside the signed image.

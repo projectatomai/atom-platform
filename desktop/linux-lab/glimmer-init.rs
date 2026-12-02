@@ -41,7 +41,11 @@ const RELEASES: &str = "/data/releases";
 const UPDATES: &str = "/run/glimmer/updates"; // session <-> updater handshake
 const KERNEL: &str = "6.8.0-142-generic";
 const GPU_GID: u32 = 1004;
+const GPU_PROBE_UID: u32 = 1005;
 const BOOT_LOG: &str = "/run/glimmer/boot.log";
+const ESP_LOG_COPY: &str = "/run/glimmer/esp-log.txt"; // \\EFI\\GLIMMER\\log.txt, copied at boot by bootd
+const OS_INSTALL_MARK: &str = "/etc/glimmer/oneshot-os-install";
+const OS_PAYLOAD: &str = "/payload/glimmer-os";
 const EFI_GLOBAL_GUID: &str = "8be4df61-93ca-11d2-aa0d-00e098032b8c";
 const HOME: &str = "/run/glimmer/home";
 const READY: &str = "/run/glimmer/home/ready";
@@ -105,6 +109,11 @@ fn pid1() -> ! {
     }
     gpu_nodes();
     network();
+    if Path::new(OS_INSTALL_MARK).exists() {
+        spawn(Command::new("/init").arg("sshd"), "sshd");
+        os_install();
+        loop { sleep(Duration::from_secs(3600)); }
+    }
     if cmdline_flag("glimmer.mode").as_deref() == Some("install") {
         spawn(Command::new("/init").arg("sshd"), "sshd");
         install();
@@ -116,6 +125,9 @@ fn pid1() -> ! {
 
     let me = "/init";
     spawn(Command::new(me).arg("bootd"), "bootd");
+    if Path::new("/usr/libexec/vecadd_linux").exists() {
+        spawn(Command::new(me).arg("gpucheck"), "gpucheck (one-shot)");
+    }
     spawn(Command::new(me).arg("updated").uid(UPDATER_UID).gid(UPDATER_UID), "updated (uid 1002)");
     if test_fault().as_deref() == Some("nossh") {
         log("TEST FAULT: SSH service deliberately not started.");
@@ -406,7 +418,22 @@ fn bless(slot: &str) -> Result<String, String> {
     result
 }
 
+// Copy the Glimmer OS kernel's log off the ESP so maintenance can read it without root.
+fn esp_log_snapshot() {
+    if mount_esp().is_err() { return; }
+    let text = fs::read(format!("{ESP_MOUNT}/EFI/GLIMMER/log.txt"));
+    unmount_esp();
+    let body = match text {
+        Ok(b) => b,
+        Err(_) => b"(no \\EFI\\GLIMMER\\log.txt on the ESP)\n".to_vec(),
+    };
+    if fs::write(ESP_LOG_COPY, body).is_ok() {
+        let _ = fs::set_permissions(ESP_LOG_COPY, std::os::unix::fs::PermissionsExt::from_mode(0o644));
+    }
+}
+
 fn bootd() {
+    esp_log_snapshot();
     let (slot, env) = slot_state();
     let trial = !slot.is_empty() && grubenv_get(&env, "trial_slot") == slot;
     let failed = grubenv_get(&env, "trial_failed");
@@ -426,8 +453,16 @@ fn bootd() {
     loop {
         if healthy {
             // Blessed: keep the watchdog fed while this service runs; a hung system still resets.
+            // Verifying a large bundle can outlast the watchdog timeout on a slow CPU, so the
+            // poll runs on its own thread while this one keeps feeding the watchdog.
+            std::thread::scope(|scope| {
+                let poll = scope.spawn(|| boot_update_poll(&slot));
+                while !poll.is_finished() {
+                    if let Some(f) = dog.as_mut() { let _ = f.write_all(b"k"); }
+                    sleep(Duration::from_secs(2));
+                }
+            });
             if let Some(f) = dog.as_mut() { let _ = f.write_all(b"k"); }
-            boot_update_poll(&slot);
             sleep(Duration::from_secs(10));
             continue;
         }
@@ -445,7 +480,8 @@ fn bootd() {
         if trial && !healthy && start.elapsed() > HEALTH_DEADLINE {
             log(&format!("HEALTH_FAILED: session={x} ssh={s}; trial boot not blessed; stopping watchdog pings so the machine restarts"));
             let _ = fs::write(STATUS, format!("health=failed\nslot={slot}\n"));
-            loop { sleep(Duration::from_secs(60)); }
+            // Still honor a firmware-setup request, so a stuck trial can be sent to the BIOS remotely.
+            loop { firmware_setup_poll(); sleep(Duration::from_secs(10)); }
         }
         if let Some(f) = dog.as_mut() { let _ = f.write_all(b"k"); }
         sleep(Duration::from_secs(5));
@@ -469,7 +505,33 @@ fn verify_signed(raw: &[u8], work: &str) -> Result<Vec<(String, Vec<u8>)>, Strin
     untar(tar)
 }
 
+// Ask the firmware to open its setup screen on the next boot (EFI_OS_INDICATIONS_BOOT_TO_FW_UI),
+// the same variable `systemctl reboot --firmware-setup` writes.
+fn request_firmware_setup() -> Result<(), String> {
+    let supported = efivar("OsIndicationsSupported", EFI_GLOBAL_GUID).unwrap_or_default();
+    if supported.first().map_or(true, |b| b & 1 == 0) { return Err("this firmware does not offer boot-to-setup".into()); }
+    let path = format!("/sys/firmware/efi/efivars/OsIndications-{EFI_GLOBAL_GUID}");
+    let mut value = efivar("OsIndications", EFI_GLOBAL_GUID).map(|v| { let mut b = [0u8; 8]; for (i, x) in v.iter().take(8).enumerate() { b[i] = *x; } u64::from_le_bytes(b) }).unwrap_or(0);
+    value |= 1;
+    if let Ok(f) = fs::File::open(&path) {
+        // efivarfs marks existing variables immutable; clear that flag before rewriting.
+        let mut flags: i32 = 0;
+        unsafe {
+            ioctl(f.as_raw_fd(), 0x8008_6601, &mut flags as *mut i32); // FS_IOC_GETFLAGS
+            flags &= !0x10; // FS_IMMUTABLE_FL
+            ioctl(f.as_raw_fd(), 0x4008_6602, &mut flags as *mut i32); // FS_IOC_SETFLAGS
+        }
+    }
+    let mut data = 7u32.to_le_bytes().to_vec(); // non-volatile, boot service and runtime access
+    data.extend_from_slice(&value.to_le_bytes());
+    fs::OpenOptions::new().write(true).create(true).open(&path).and_then(|mut f| f.write_all(&data)).map_err(|e| format!("write OsIndications: {e}"))?;
+    let back = efivar("OsIndications", EFI_GLOBAL_GUID).unwrap_or_default();
+    if back.first().map_or(true, |b| b & 1 == 0) { return Err("OsIndications did not read back with the setup bit".into()); }
+    Ok(())
+}
+
 fn boot_update_poll(slot: &str) {
+    firmware_setup_poll();
     let path = "/data/incoming/boot.bundle";
     if !Path::new(path).exists() { return; }
     let outcome = stage_boot(path, slot);
@@ -482,6 +544,32 @@ fn boot_update_poll(slot: &str) {
         }
         Err(e) => log(&format!("BOOT_UPDATE_REJECTED: {e}")),
     }
+}
+
+fn firmware_setup_poll() {
+    let fw = "/data/incoming/firmware-setup";
+    if Path::new(fw).exists() {
+        let _ = fs::remove_file(fw);
+        match request_firmware_setup() {
+            Ok(()) => {
+                log("FIRMWARE_SETUP: OsIndications set; rebooting straight into the firmware setup screen in 3s");
+                sleep(Duration::from_secs(3));
+                unsafe { sync(); reboot(0x01234567); }
+            }
+            Err(e) => log(&format!("FIRMWARE_SETUP_FAILED: {e}")),
+        }
+    }
+}
+
+/// Writes to `tmp`, flushes it to disk, then renames it into place, so a reset can never leave a
+/// half-written bundle under the final name.
+fn write_durably(tmp: &str, data: &[u8], dest: &str) -> io::Result<()> {
+    let mut f = fs::File::create(tmp)?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    fs::rename(tmp, dest)?;
+    if let Some(dir) = Path::new(dest).parent() { fs::File::open(dir)?.sync_all()?; }
+    Ok(())
 }
 
 fn stage_boot(path: &str, slot: &str) -> Result<String, String> {
@@ -603,6 +691,108 @@ fn install() {
         }
         Err(e) => log(&format!("INSTALL_FAILED: {e}")),
     }
+}
+
+// ---- one-shot: add the Glimmer OS boot entry, boot it once, then come back here ----
+
+fn capture(prog: &str, args: &[&str]) -> Result<String, String> {
+    let out = Command::new(prog).args(args).env_clear().env("PATH", "/usr/sbin:/usr/bin").stdin(Stdio::null()).output().map_err(|e| format!("{prog}: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+    if out.status.success() { Ok(text) } else { Err(format!("{prog} {} failed ({}): {}", args.join(" "), out.status, text.trim())) }
+}
+
+fn boot_entries(listing: &str, label: &str) -> Vec<String> {
+    listing.lines().filter_map(|l| {
+        let (head, rest) = l.split_once(' ')?;
+        let num = head.strip_prefix("Boot")?.trim_end_matches('*');
+        (num.len() == 4 && rest.split('\t').next()?.trim() == label).then(|| num.to_string())
+    }).collect()
+}
+
+fn os_install() {
+    log("OS_INSTALL: one-shot Glimmer OS install starting (slot A/B kernels and the Glimmer entry are left alone)");
+    let steps = || -> Result<String, String> {
+        mount_esp()?;
+        let esp = |rel: &str| Path::new(ESP_MOUNT).join(rel);
+        let staged = (|| -> Result<(), String> {
+            // This one-shot slot must never boot again: back to the known-good slot, no trial.
+            let env = grubenv_read();
+            let good = match grubenv_get(&env, "slot_good") { g if g.is_empty() => "a".to_string(), g => g };
+            grubenv_write(&[("slot_good", &good), ("trial_slot", ""), ("trial_tries", "0"), ("trial_failed", "")])?;
+            log(&format!("OS_INSTALL: grubenv reset to slot_good={good} with no trial"));
+            let sb = secure_boot();
+            if sb != "disabled" { return Err(format!("Secure Boot is {sb}; the Glimmer OS loader is unsigned, so nothing was installed")); }
+            let src = Path::new(OS_PAYLOAD);
+            fs::create_dir_all(esp("EFI/GLIMMER-OS")).map_err(|e| e.to_string())?;
+            fs::copy(src.join("EFI/BOOT/BOOTX64.EFI"), esp("EFI/GLIMMER-OS/glimmer.efi")).map_err(|e| format!("copy loader: {e}"))?;
+            let n = copy_tree(&src.join("glimmer/modules"), &esp("glimmer/modules")).map_err(|e| format!("copy modules: {e}"))?;
+            fs::create_dir_all(esp("EFI/GLIMMER")).map_err(|e| e.to_string())?;
+            unsafe { sync(); }
+            if fs::read(src.join("EFI/BOOT/BOOTX64.EFI")).ok() != fs::read(esp("EFI/GLIMMER-OS/glimmer.efi")).ok() { return Err("loader did not read back intact".into()); }
+            same_tree(&src.join("glimmer/modules"), &esp("glimmer/modules"))?;
+            log(&format!("OS_INSTALL: copied \\EFI\\GLIMMER-OS\\glimmer.efi and {} KB of \\glimmer\\modules; read back intact", n >> 10));
+            Ok(())
+        })();
+        unmount_esp();
+        staged?;
+        let part = partition_by_name("glimmer-esp").ok_or("no glimmer-esp partition")?;
+        let partnum = part.chars().rev().take_while(|c| c.is_ascii_digit()).collect::<String>().chars().rev().collect::<String>();
+        let mut disk = part[..part.len() - partnum.len()].to_string();
+        if disk.ends_with('p') && disk[..disk.len() - 1].ends_with(|c: char| c.is_ascii_digit()) { disk.pop(); }
+        for old in boot_entries(&capture("/usr/bin/efibootmgr", &[])?, "Glimmer OS") {
+            capture("/usr/bin/efibootmgr", &["-q", "-b", &old, "-B"])?;
+            log(&format!("OS_INSTALL: removed old Glimmer OS entry Boot{old}"));
+        }
+        let before = capture("/usr/bin/efibootmgr", &[])?;
+        let order: Vec<String> = before.lines().find_map(|l| l.strip_prefix("BootOrder: ")).unwrap_or("").split(',').filter(|s| !s.is_empty()).map(str::to_string).collect();
+        let made = capture("/usr/bin/efibootmgr", &["-c", "-d", &disk, "-p", &partnum, "-L", "Glimmer OS", "-l", "\\EFI\\GLIMMER-OS\\glimmer.efi"])?;
+        let new = boot_entries(&made, "Glimmer OS").pop().ok_or("efibootmgr did not report the new entry")?;
+        let mut last: Vec<String> = order.into_iter().filter(|n| *n != new).collect();
+        last.push(new.clone());
+        capture("/usr/bin/efibootmgr", &["-q", "-o", &last.join(",")])?;
+        capture("/usr/bin/efibootmgr", &["-q", "-n", &new])?;
+        let after = capture("/usr/bin/efibootmgr", &[])?;
+        for line in after.lines().filter(|l| l.starts_with("Boot")) { log(&format!("  efibootmgr: {line}")); }
+        Ok(new)
+    };
+    match steps() {
+        Ok(entry) => log(&format!("OS_INSTALL_DONE: Boot{entry} \"Glimmer OS\" is last in BootOrder and set as BootNext; rebooting into it once in 10s")),
+        Err(e) => log(&format!("OS_INSTALL_FAILED: {e}; rebooting to the known-good slot in 10s")),
+    }
+    sleep(Duration::from_secs(10));
+    unsafe { sync(); reboot(0x01234567); }
+}
+
+// ---------- gpucheck: one-shot GPU compute probe; never affects health ----------
+
+fn gpucheck() {
+    log("vecadd: starting one-shot GPU compute check as uid 1005, group gpu (60 s limit, does not affect health)");
+    let child = Command::new("/usr/libexec/vecadd_linux").env_clear().uid(GPU_PROBE_UID).gid(GPU_GID)
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let mut ch = match child { Ok(c) => c, Err(e) => { log(&format!("vecadd: could not start: {e}")); return; } };
+    let pipe = |r: Option<Box<dyn Read + Send>>| std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(mut r) = r { let _ = r.take(64 << 10).read_to_string(&mut text); }
+        text
+    });
+    let out = pipe(ch.stdout.take().map(|x| Box::new(x) as Box<dyn Read + Send>));
+    let err = pipe(ch.stderr.take().map(|x| Box::new(x) as Box<dyn Read + Send>));
+    let start = Instant::now();
+    let outcome = loop {
+        match ch.try_wait() {
+            Ok(Some(status)) => break format!("exited with {status} after {:.1}s", start.elapsed().as_secs_f32()),
+            Ok(None) if start.elapsed() > Duration::from_secs(60) => {
+                let _ = ch.kill(); let _ = ch.wait();
+                break "KILLED after 60 s (SIGKILL)".to_string();
+            }
+            Ok(None) => sleep(Duration::from_millis(200)),
+            Err(e) => break format!("wait failed: {e}"),
+        }
+    };
+    for line in out.join().unwrap_or_default().lines().chain(err.join().unwrap_or_default().lines()) {
+        log(&format!("vecadd: {line}"));
+    }
+    log(&format!("vecadd: {outcome}"));
 }
 
 // ---------- sshd ----------
@@ -895,12 +1085,15 @@ fn maint(args: &[String]) {
                 let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default();
                 println!("host=glimmer entry={entry} secure_boot={} uptime_s={} boot_id={}\n{}\napp_build={}",
                     secure_boot(), up.split('.').next().unwrap_or("?"), boot_id.trim(), health.trim_end(), active.trim());
+                let dmi = |f: &str| sysfs(format!("/sys/class/dmi/id/{f}"));
+                println!("board={} {} (BIOS {} {})", dmi("board_vendor"), dmi("board_name"), dmi("bios_vendor"), dmi("bios_version"));
                 let log = fs::read_to_string(format!("{RELEASES}/log")).unwrap_or_default();
                 for line in log.lines().rev().take(4).collect::<Vec<_>>().into_iter().rev() { println!("update_log: {line}"); }
                 true
             }
-            "help" => { println!("Commands: status, log, gpu, stage-update (signed app bundle on stdin), stage-boot (signed kernel bundle on stdin), help, exit. No system shell."); true }
+            "help" => { println!("Commands: status, log, esp-log, gpu, firmware-setup (restart into BIOS setup), stage-update (signed app bundle on stdin), stage-boot (signed kernel bundle on stdin), help, exit. No system shell."); true }
             "log" => { print!("{}", fs::read_to_string(BOOT_LOG).unwrap_or_default()); true }
+            "esp-log" => { print!("{}", fs::read_to_string(ESP_LOG_COPY).unwrap_or("(not read yet this boot)\n".into())); true }
             "gpu" => {
                 match Command::new("/usr/bin/nvidia-smi").env_clear().status() {
                     Ok(_) => {}
@@ -908,11 +1101,16 @@ fn maint(args: &[String]) {
                 }
                 true
             }
+            "firmware-setup" => {
+                let ok = fs::write("/data/incoming/firmware-setup", "").is_ok();
+                println!("{}", if ok { "requested: within 10 s the device sets the firmware's boot-to-setup flag and restarts into the BIOS setup screen (see log for FIRMWARE_SETUP)" } else { "could not request firmware setup" });
+                true
+            }
             "stage-boot" => {
                 let mut raw = Vec::new();
                 let n = io::stdin().lock().take(1 << 30).read_to_end(&mut raw).unwrap_or(0);
                 let tmp = "/data/incoming/.boot.tmp";
-                let ok = fs::write(tmp, &raw).and_then(|_| fs::rename(tmp, "/data/incoming/boot.bundle")).is_ok();
+                let ok = write_durably(tmp, &raw, "/data/incoming/boot.bundle").is_ok();
                 println!("{}", if ok { format!("staged {n} bytes; the device verifies the signature, then trial-boots the new kernel with automatic fallback") } else { "could not stage the bundle".into() });
                 true
             }
@@ -920,7 +1118,7 @@ fn maint(args: &[String]) {
                 let mut raw = Vec::new();
                 let n = io::stdin().lock().take(50 << 20).read_to_end(&mut raw).unwrap_or(0);
                 let tmp = "/data/incoming/.bundle.tmp";
-                let ok = fs::write(tmp, &raw).and_then(|_| fs::rename(tmp, "/data/incoming/bundle")).is_ok();
+                let ok = write_durably(tmp, &raw, "/data/incoming/bundle").is_ok();
                 println!("{}", if ok { format!("staged {n} bytes; the device verifies the signature before using it") } else { "could not stage the bundle".into() });
                 true
             }
@@ -950,6 +1148,7 @@ fn main() {
         Some("sshd") => sshd(),
         Some("session") => session(),
         Some("updated") => updated(),
+        Some("gpucheck") => gpucheck(),
         _ if process::id() == 1 => pid1(),
         _ => { eprintln!("glimmer-init: run as PID 1, or bootd|sshd|session"); process::exit(64); }
     }
