@@ -116,10 +116,12 @@ impl Font {
         self.draw(cv, x + (w - tw) / 2, y, s, c);
     }
 
-    /// Break `s` into lines no wider than `max` pixels.
+    /// Break `s` into lines no wider than `max` pixels. A paragraph never ends
+    /// on one lonely word: the word before it moves down to keep it company.
     pub fn wrap(&self, s: &str, max: i32) -> Vec<String> {
         let mut lines = Vec::new();
         for para in s.split('\n') {
+            let start = lines.len();
             let mut cur = String::new();
             for word in para.split(' ') {
                 let trial = if cur.is_empty() { String::from(word) } else { alloc::format!("{} {}", cur, word) };
@@ -131,8 +133,31 @@ impl Font {
                 }
             }
             lines.push(cur);
+            self.keep_last_words_together(&mut lines, start, max);
         }
         lines
+    }
+
+    /// If a paragraph's last line (lines[start..]) is a single word, pull the
+    /// previous line's last word down when both still fit and the previous
+    /// line keeps at least two words.
+    fn keep_last_words_together(&self, lines: &mut Vec<String>, start: usize, max: i32) {
+        let n = lines.len();
+        if n < start + 2 || lines[n - 1].contains(' ') || lines[n - 1].is_empty() {
+            return;
+        }
+        let prev = &lines[n - 2];
+        let Some(cut) = prev.rfind(' ') else { return };
+        if !prev[..cut].contains(' ') {
+            return;
+        }
+        let joined = alloc::format!("{} {}", &prev[cut + 1..], lines[n - 1]);
+        if self.width(&joined) > max {
+            return;
+        }
+        let kept = String::from(&prev[..cut]);
+        lines[n - 2] = kept;
+        lines[n - 1] = joined;
     }
 
     /// Draw wrapped text starting with the first baseline at y; returns the
