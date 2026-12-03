@@ -1,4 +1,6 @@
 # Glimmer Media architecture — 2026-11-30
+
+> **Rust first:** Rust is our programming language of choice for Glimmer and every other product. Every new part of this design is written in Rust; HTML/JS only where a browser needs it.
 Status: local first slice verified; no production deployment. ATOM is hardware; Glimmer is software.
 
 ## Verified local slice · November 30, 2026

@@ -11,6 +11,12 @@ production service, a device image, or a binary release.
 | [Wallet recovery](platform/wallet/) | 12-word BIP-39 phrase, shown-once setup check, device copies and guided recovery | Restore after losing every combination of Communicator, Desktop and Watch; restore the same words in Sparrow. |
 | [Linux Glimmer](linux/glimmer/) | Linux prototype for public Library guides and a loopback-only Media demo | Run the window on Linux, verify keyboard and screen-reader behavior, cache online, relaunch offline, then package a directly downloadable build. |
 
+## Language: Rust first
+
+Rust is our programming language of choice across all of our products, this one included. New apps, features, tools, services and firmware are written in Rust. Web pages may use HTML, CSS and JavaScript where a browser needs them, with Rust compiled to WebAssembly where it fits. Do not start new work in Swift or any other platform-only language.
+
+Status: The Glimmer OS kernel, drivers and native interface are Rust. The remaining Python and shell tools, and the mobile code, are candidates to port to Rust.
+
 ## Product direction
 
 - ATOM Mobile starts from the Android Open Source Project. Keep the Android basics,
